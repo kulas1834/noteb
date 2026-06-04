@@ -1,0 +1,75 @@
+{
+  "project_name": "NoteB",
+  "theme": "Light",
+  "archetype": "Archetype 4 (Swiss & High-Contrast)",
+  "emotional_tone": "Focused, clear, functional, authoritative but approachable.",
+  "colors": {
+    "background_primary": "#FFFFFF",
+    "background_secondary": "#F4F4F5",
+    "text_primary": "#09090B",
+    "text_secondary": "#52525B",
+    "accent_primary": "#002FA7",
+    "accent_primary_hover": "#002277",
+    "accent_secondary": "#FFCC00",
+    "border_subtle": "#E4E4E7",
+    "error": "#EF4444",
+    "success": "#22C55E"
+  },
+  "typography": {
+    "font_family": {
+      "heading": "Outfit, sans-serif",
+      "body": "IBM Plex Sans, sans-serif",
+      "mono": "IBM Plex Mono, monospace"
+    },
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight",
+      "h3": "text-xl sm:text-2xl font-semibold",
+      "h4": "text-lg sm:text-xl font-medium",
+      "body": "text-base leading-relaxed text-secondary",
+      "labels": "text-xs font-bold uppercase tracking-[0.2em] text-secondary"
+    }
+  },
+  "spacing_and_layout": {
+    "grid_system": "The 'Control Room' Grid for dashboard areas (grid-cols-1 md:grid-cols-3 lg:grid-cols-4) with tight gaps (gap-4 or gap-6).",
+    "container_padding": "Generous spacing. Use p-6, p-8, p-12.",
+    "border_radius": "Subtle roundness. Max 8px border-radius (rounded-lg).",
+    "surfaces": "Flat solid surfaces with 1px subtle border. No heavy drop shadows. Focus on optical clarity and crisp edges."
+  },
+  "components": {
+    "general": "Use pure HTML + Tailwind CSS for layout structure. Use heavily customized Shadcn components for interactive logic.",
+    "buttons": "Sharp, high-contrast. Primary buttons should use the accent_primary color with white text. Minimal border-radius (rounded-md).",
+    "cards": "Go cardless or use rectangular, dense styles with 1px border. No soft shadows. Example: border border-border/40 p-6.",
+    "audio_player": "Needs strong visual hierarchy. Use a sticky or fixed horizontal bar at the bottom or top. Stepper for audio progress.",
+    "quiz_interface": "Clear answer selection states. When an option is selected, use accent_secondary (Warning Yellow) or a light tint of accent_primary for the active state to ensure high contrast.",
+    "file_upload": "Minimalist dashed border area (border-dashed border-2 border-border/40) with generous padding (p-12). Hover state should slightly darken the background."
+  },
+  "motion_and_interaction": {
+    "hover_states": "ALWAYS explicitly set text color on hover. E.g., hover:bg-[#002FA7] hover:text-white.",
+    "transitions": "Use specific properties for transitions. E.g., transition-all duration-200 ease-in-out.",
+    "focus_states": "High contrast focus rings. E.g., focus:ring-2 focus:ring-[#002FA7] focus:outline-none."
+  },
+  "icons_and_assets": {
+    "library": "lucide-react",
+    "usage": "Use icons to support labels, not replace them. Keep stroke width consistent (default 2px)."
+  },
+  "media_urls": {
+    "hero_image": {
+      "url": "https://images.unsplash.com/photo-1594434533760-02e0f3faaa68?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MDV8MHwxfHNlYXJjaHwzfHxzdHVkZW50JTIwbGlzdGVuaW5nJTIwaGVhZHBob25lcyUyMG1vZGVybnxlbnwwfHx8fDE3ODA2MTQ2OTN8MA&ixlib=rb-4.1.0&q=85",
+      "description": "Student listening with headphones. Use for landing page or login background."
+    },
+    "empty_state_image": {
+      "url": "https://images.pexels.com/photos/8947698/pexels-photo-8947698.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Minimalist folder on white background. Use for 'No files uploaded yet' empty states."
+    }
+  },
+  "instructions_to_main_agent": [
+    "1. Initialize the app with the 'Swiss & High-Contrast' aesthetic. Apply the Outfit font for headings and IBM Plex Sans for body.",
+    "2. Ensure all UI text and content language is exclusively in Turkish (Türkçe), including placeholders, buttons, and error messages.",
+    "3. Build a dashboard layout where users can upload PDF/PPTX files. Use the provided empty_state_image when no files exist.",
+    "4. For the Audio playback feature (ElevenLabs TTS), build a persistent, crisp audio player at the bottom of the screen with clear play/pause controls.",
+    "5. For the 50-question Quiz Interface, use a paginated or scrollable list with clear selection states (stepper/progress indicator). Use the accent_primary color for selected states.",
+    "6. Include data-testid attributes on all interactive elements for testing (e.g., data-testid='upload-file-button').",
+    "7. Strictly adhere to the color palette and spacing rules. Avoid generic gradients and soft shadows. Use 1px borders for structure."
+  ]
+}
