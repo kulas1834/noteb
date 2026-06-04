@@ -1,43 +1,96 @@
-from fastapi import FastAPI, APIRouter, UploadFile, File, HTTPException
-from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv
+from pathlib import Path
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+from fastapi import FastAPI, APIRouter, UploadFile, File, HTTPException, Request, Response, Depends
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import List, Optional
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import fitz
 from pptx import Presentation
 import io
-from elevenlabs import ElevenLabs
+from gtts import gTTS
 from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
 import json
 import base64
-
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+import bcrypt
+import jwt
 
 # MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# ElevenLabs client
-elevenlabs_api_key = os.environ.get('ELEVENLABS_API_KEY')
-eleven_client = ElevenLabs(api_key=elevenlabs_api_key)
-
 # Emergent LLM key
 emergent_key = os.environ.get('EMERGENT_LLM_KEY')
+JWT_SECRET = os.environ['JWT_SECRET']
+JWT_ALGORITHM = "HS256"
 
 # Create the main app
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
-# Models
+# ============ AUTH UTILITIES ============
+def hash_password(password: str) -> str:
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
+
+def verify_password(plain: str, hashed: str) -> bool:
+    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+
+def create_access_token(user_id: str, email: str) -> str:
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "exp": datetime.now(timezone.utc) + timedelta(days=7),
+        "type": "access"
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+async def get_current_user(request: Request) -> dict:
+    token = request.cookies.get("access_token")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+    if not token:
+        raise HTTPException(status_code=401, detail="Kimlik doğrulama gerekli")
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "access":
+            raise HTTPException(status_code=401, detail="Geçersiz token tipi")
+        user = await db.users.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
+        if not user:
+            raise HTTPException(status_code=401, detail="Kullanıcı bulunamadı")
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token süresi doldu")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Geçersiz token")
+
+# ============ MODELS ============
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    email: str
+    name: str
+    token: Optional[str] = None
+
 class Category(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str
@@ -80,14 +133,8 @@ class QuizQuestion(BaseModel):
     options: List[str]
     correct_answer: int
 
-class QuizResponse(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    file_id: str
-    questions: List[QuizQuestion]
-
-# Helper functions
+# ============ HELPER FUNCTIONS ============
 def extract_text_from_pdf(file_bytes: bytes) -> str:
-    """Extract text from PDF file"""
     try:
         doc = fitz.open(stream=file_bytes, filetype="pdf")
         text = ""
@@ -99,7 +146,6 @@ def extract_text_from_pdf(file_bytes: bytes) -> str:
         raise HTTPException(status_code=400, detail=f"PDF okuma hatası: {str(e)}")
 
 def extract_text_from_pptx(file_bytes: bytes) -> str:
-    """Extract text from PPTX file"""
     try:
         prs = Presentation(io.BytesIO(file_bytes))
         text = ""
@@ -111,18 +157,79 @@ def extract_text_from_pptx(file_bytes: bytes) -> str:
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"PPTX okuma hatası: {str(e)}")
 
-# Routes
+def set_auth_cookie(response: Response, token: str):
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        max_age=7 * 24 * 60 * 60,
+        path="/"
+    )
+
+# ============ AUTH ENDPOINTS ============
+@api_router.post("/auth/register", response_model=UserResponse)
+async def register(user_data: UserRegister, response: Response):
+    email = user_data.email.lower()
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Bu e-posta adresi zaten kayıtlı")
+    
+    if len(user_data.password) < 6:
+        raise HTTPException(status_code=400, detail="Şifre en az 6 karakter olmalı")
+    
+    user_id = str(uuid.uuid4())
+    user_doc = {
+        "id": user_id,
+        "email": email,
+        "name": user_data.name,
+        "password_hash": hash_password(user_data.password),
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.users.insert_one(user_doc)
+    
+    token = create_access_token(user_id, email)
+    set_auth_cookie(response, token)
+    
+    return UserResponse(id=user_id, email=email, name=user_data.name, token=token)
+
+@api_router.post("/auth/login", response_model=UserResponse)
+async def login(credentials: UserLogin, response: Response):
+    email = credentials.email.lower()
+    user = await db.users.find_one({"email": email})
+    if not user:
+        raise HTTPException(status_code=401, detail="E-posta veya şifre hatalı")
+    
+    if not verify_password(credentials.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="E-posta veya şifre hatalı")
+    
+    token = create_access_token(user["id"], email)
+    set_auth_cookie(response, token)
+    
+    return UserResponse(id=user["id"], email=email, name=user["name"], token=token)
+
+@api_router.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie("access_token", path="/")
+    return {"message": "Çıkış yapıldı"}
+
+@api_router.get("/auth/me", response_model=UserResponse)
+async def get_me(current_user: dict = Depends(get_current_user)):
+    return UserResponse(id=current_user["id"], email=current_user["email"], name=current_user["name"])
+
+# ============ APP ROUTES ============
 @api_router.get("/")
 async def root():
     return {"message": "NoteB API'ye hoş geldiniz"}
 
-# Category endpoints
+# Category endpoints (user-scoped)
 @api_router.post("/categories", response_model=Category)
-async def create_category(category: CategoryCreate):
-    """Create a new category"""
+async def create_category(category: CategoryCreate, current_user: dict = Depends(get_current_user)):
     category_id = str(uuid.uuid4())
     category_doc = {
         "id": category_id,
+        "user_id": current_user["id"],
         "name": category.name,
         "color": category.color,
         "created_at": datetime.now(timezone.utc).isoformat()
@@ -131,29 +238,28 @@ async def create_category(category: CategoryCreate):
     return Category(**category_doc)
 
 @api_router.get("/categories", response_model=List[Category])
-async def get_categories():
-    """Get all categories"""
-    categories = await db.categories.find({}, {"_id": 0}).to_list(100)
+async def get_categories(current_user: dict = Depends(get_current_user)):
+    categories = await db.categories.find({"user_id": current_user["id"]}, {"_id": 0}).to_list(100)
     return categories
 
 @api_router.delete("/categories/{category_id}")
-async def delete_category(category_id: str):
-    """Delete a category"""
-    result = await db.categories.delete_one({"id": category_id})
+async def delete_category(category_id: str, current_user: dict = Depends(get_current_user)):
+    result = await db.categories.delete_one({"id": category_id, "user_id": current_user["id"]})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Kategori bulunamadı")
-    
-    # Remove category from all files
     await db.files.update_many(
-        {"category_id": category_id},
+        {"category_id": category_id, "user_id": current_user["id"]},
         {"$set": {"category_id": None}}
     )
-    
     return {"message": "Kategori başarıyla silindi"}
 
+# File endpoints (user-scoped)
 @api_router.post("/upload", response_model=FileUploadResponse)
-async def upload_file(file: UploadFile = File(...), category_id: Optional[str] = None):
-    """Upload PDF or PPTX file"""
+async def upload_file(
+    file: UploadFile = File(...),
+    category_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
     if not file.filename.lower().endswith(('.pdf', '.pptx')):
         raise HTTPException(status_code=400, detail="Sadece PDF veya PPTX dosyaları desteklenmektedir")
     
@@ -161,7 +267,6 @@ async def upload_file(file: UploadFile = File(...), category_id: Optional[str] =
     file_bytes = await file.read()
     file_type = "pdf" if file.filename.lower().endswith('.pdf') else "pptx"
     
-    # Extract text
     if file_type == "pdf":
         extracted_text = extract_text_from_pdf(file_bytes)
     else:
@@ -170,14 +275,13 @@ async def upload_file(file: UploadFile = File(...), category_id: Optional[str] =
     if not extracted_text:
         raise HTTPException(status_code=400, detail="Dosyadan metin çıkarılamadı")
     
-    # Save to database
     file_doc = {
         "id": file_id,
+        "user_id": current_user["id"],
         "filename": file.filename,
         "file_type": file_type,
         "upload_date": datetime.now(timezone.utc).isoformat(),
         "extracted_text": extracted_text,
-        "file_data": base64.b64encode(file_bytes).decode('utf-8'),
         "category_id": category_id
     }
     
@@ -193,23 +297,19 @@ async def upload_file(file: UploadFile = File(...), category_id: Optional[str] =
     )
 
 @api_router.get("/files", response_model=List[FileItem])
-async def get_files(category_id: Optional[str] = None):
-    """Get all uploaded files, optionally filtered by category"""
-    query = {}
+async def get_files(category_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+    query = {"user_id": current_user["id"]}
     if category_id:
         query["category_id"] = category_id
     
-    files = await db.files.find(query, {"_id": 0, "file_data": 0, "extracted_text": 0}).to_list(100)
+    files = await db.files.find(query, {"_id": 0, "extracted_text": 0}).to_list(100)
     
-    # Get all categories for lookup
-    categories = await db.categories.find({}, {"_id": 0}).to_list(100)
+    categories = await db.categories.find({"user_id": current_user["id"]}, {"_id": 0}).to_list(100)
     category_map = {c["id"]: c["name"] for c in categories}
     
     result = []
     for f in files:
-        # Check if audio exists
         audio_exists = await db.audio.find_one({"file_id": f["id"]}, {"_id": 0})
-        # Check if quiz exists
         quiz_exists = await db.quizzes.find_one({"file_id": f["id"]}, {"_id": 0})
         
         result.append(FileItem(
@@ -226,46 +326,52 @@ async def get_files(category_id: Optional[str] = None):
     return result
 
 @api_router.get("/files/{file_id}")
-async def get_file_details(file_id: str):
-    """Get file details"""
-    file_doc = await db.files.find_one({"id": file_id}, {"_id": 0, "file_data": 0})
+async def get_file_details(file_id: str, current_user: dict = Depends(get_current_user)):
+    file_doc = await db.files.find_one({"id": file_id, "user_id": current_user["id"]}, {"_id": 0})
     if not file_doc:
         raise HTTPException(status_code=404, detail="Dosya bulunamadı")
     return file_doc
 
 @api_router.patch("/files/{file_id}/category")
-async def update_file_category(file_id: str, category_id: Optional[str] = None):
-    """Assign a category to a file"""
-    file_doc = await db.files.find_one({"id": file_id}, {"_id": 0})
+async def update_file_category(
+    file_id: str,
+    category_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    file_doc = await db.files.find_one({"id": file_id, "user_id": current_user["id"]}, {"_id": 0})
     if not file_doc:
         raise HTTPException(status_code=404, detail="Dosya bulunamadı")
     
-    # Validate category exists if provided
     if category_id:
-        cat = await db.categories.find_one({"id": category_id}, {"_id": 0})
+        cat = await db.categories.find_one({"id": category_id, "user_id": current_user["id"]}, {"_id": 0})
         if not cat:
             raise HTTPException(status_code=404, detail="Kategori bulunamadı")
     
     await db.files.update_one(
-        {"id": file_id},
+        {"id": file_id, "user_id": current_user["id"]},
         {"$set": {"category_id": category_id}}
     )
-    
     return {"message": "Kategori güncellendi", "category_id": category_id}
 
+@api_router.delete("/files/{file_id}")
+async def delete_file(file_id: str, current_user: dict = Depends(get_current_user)):
+    result = await db.files.delete_one({"id": file_id, "user_id": current_user["id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+    
+    await db.audio.delete_many({"file_id": file_id})
+    await db.quizzes.delete_many({"file_id": file_id})
+    
+    return {"message": "Dosya başarıyla silindi"}
+
+# Audio generation (Google TTS - FREE)
 @api_router.post("/generate-audio/{file_id}", response_model=AudioResponse)
-async def generate_audio(file_id: str):
-    """Generate audio from file text using ElevenLabs"""
-    # Check if audio already exists
+async def generate_audio(file_id: str, current_user: dict = Depends(get_current_user)):
     existing_audio = await db.audio.find_one({"file_id": file_id}, {"_id": 0})
     if existing_audio:
-        return AudioResponse(
-            audio_url=existing_audio["audio_url"],
-            file_id=file_id
-        )
+        return AudioResponse(audio_url=existing_audio["audio_url"], file_id=file_id)
     
-    # Get file
-    file_doc = await db.files.find_one({"id": file_id}, {"_id": 0})
+    file_doc = await db.files.find_one({"id": file_id, "user_id": current_user["id"]}, {"_id": 0})
     if not file_doc:
         raise HTTPException(status_code=404, detail="Dosya bulunamadı")
     
@@ -273,28 +379,20 @@ async def generate_audio(file_id: str):
     if not extracted_text:
         raise HTTPException(status_code=400, detail="Dosyada metin bulunamadı")
     
-    # Limit text length for TTS (max 5000 chars for demo)
+    # Limit for performance
     if len(extracted_text) > 5000:
-        extracted_text = extracted_text[:5000] + "..."
+        extracted_text = extracted_text[:5000]
     
     try:
-        # Generate audio using ElevenLabs
-        audio_generator = eleven_client.text_to_speech.convert(
-            text=extracted_text,
-            voice_id="pNInz6obpgDQGcFmaJgB",  # Adam voice
-            model_id="eleven_multilingual_v2"
-        )
+        tts = gTTS(text=extracted_text, lang='tr', slow=False)
+        buf = io.BytesIO()
+        tts.write_to_fp(buf)
+        buf.seek(0)
+        audio_data = buf.read()
         
-        # Collect audio data
-        audio_data = b""
-        for chunk in audio_generator:
-            audio_data += chunk
-        
-        # Convert to base64
         audio_b64 = base64.b64encode(audio_data).decode()
         audio_url = f"data:audio/mpeg;base64,{audio_b64}"
         
-        # Save to database
         audio_doc = {
             "file_id": file_id,
             "audio_url": audio_url,
@@ -305,54 +403,30 @@ async def generate_audio(file_id: str):
         return AudioResponse(audio_url=audio_url, file_id=file_id)
     
     except Exception as e:
-        error_msg = str(e)
-        # Sanitize error - don't leak internal headers/details
-        if "detected_unusual_activity" in error_msg or "free tier" in error_msg.lower():
-            raise HTTPException(status_code=500, detail="ElevenLabs ücretsiz planınız bu sunucudan kullanılamıyor. Lütfen ödemeli plana geçin veya başka bir TTS sağlayıcısı seçin.")
-        if "missing_permissions" in error_msg or "401" in error_msg:
-            raise HTTPException(status_code=500, detail="ElevenLabs API anahtarı yetkisi eksik. Lütfen text_to_speech izni olan bir anahtar kullanın.")
-        if "quota" in error_msg.lower():
-            raise HTTPException(status_code=500, detail="ElevenLabs kotası doldu. Lütfen daha sonra tekrar deneyin.")
-        raise HTTPException(status_code=500, detail="Ses oluşturulamadı. Lütfen tekrar deneyin.")
+        raise HTTPException(status_code=500, detail=f"Ses oluşturulamadı: {str(e)}")
 
 @api_router.get("/audio/{file_id}", response_model=AudioResponse)
-async def get_audio(file_id: str):
-    """Get generated audio for a file"""
+async def get_audio(file_id: str, current_user: dict = Depends(get_current_user)):
+    # Verify file ownership
+    file_doc = await db.files.find_one({"id": file_id, "user_id": current_user["id"]}, {"_id": 0})
+    if not file_doc:
+        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+    
     audio_doc = await db.audio.find_one({"file_id": file_id}, {"_id": 0})
     if not audio_doc:
         raise HTTPException(status_code=404, detail="Bu dosya için henüz ses oluşturulmamış")
     
-    return AudioResponse(
-        audio_url=audio_doc["audio_url"],
-        file_id=file_id
-    )
+    return AudioResponse(audio_url=audio_doc["audio_url"], file_id=file_id)
 
-@api_router.post("/generate-quiz/{file_id}")
-async def generate_quiz(file_id: str):
-    """Generate 50 multiple choice questions using GPT-4o"""
-    # Check if quiz already exists
-    existing_quiz = await db.quizzes.find_one({"file_id": file_id}, {"_id": 0})
-    if existing_quiz:
-        return {"file_id": file_id, "questions": existing_quiz["questions"]}
+# Quiz generation (parametric: 10, 20, 30)
+async def _generate_quiz_questions(extracted_text: str, count: int) -> list:
+    chat = LlmChat(
+        api_key=emergent_key,
+        session_id=f"quiz-{uuid.uuid4()}",
+        system_message="Sen bir eğitim asistanısın. Verilen ders notlarından Türkçe çoktan seçmeli sorular oluşturuyorsun."
+    ).with_model("openai", "gpt-4o")
     
-    # Get file
-    file_doc = await db.files.find_one({"id": file_id}, {"_id": 0})
-    if not file_doc:
-        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
-    
-    extracted_text = file_doc.get("extracted_text", "")
-    if not extracted_text:
-        raise HTTPException(status_code=400, detail="Dosyada metin bulunamadı")
-    
-    try:
-        # Create LLM chat
-        chat = LlmChat(
-            api_key=emergent_key,
-            session_id=f"quiz-{file_id}",
-            system_message="Sen bir eğitim asistanısın. Verilen ders notlarından Türkçe çoktan seçmeli sorular oluşturuyorsun."
-        ).with_model("openai", "gpt-4o")
-        
-        prompt = f"""Aşağıdaki ders notlarından tam olarak 20 adet çoktan seçmeli sınav sorusu oluştur.
+    prompt = f"""Aşağıdaki ders notlarından tam olarak {count} adet çoktan seçmeli sınav sorusu oluştur.
 
 Kurallar:
 - Her soru 4 şıklı olmalı (A, B, C, D)
@@ -373,64 +447,118 @@ Kurallar:
 Ders Notları:
 {extracted_text[:8000]}
 """
+    
+    full_response = ""
+    async for event in chat.stream_message(UserMessage(text=prompt)):
+        if isinstance(event, TextDelta):
+            full_response += event.content
+        elif isinstance(event, StreamDone):
+            break
+    
+    if "```json" in full_response:
+        full_response = full_response.split("```json")[1].split("```")[0].strip()
+    elif "```" in full_response:
+        full_response = full_response.split("```")[1].split("```")[0].strip()
+    
+    quiz_data = json.loads(full_response)
+    return quiz_data.get("questions", [])
+
+@api_router.post("/generate-quiz/{file_id}")
+async def generate_quiz(file_id: str, count: int = 20, current_user: dict = Depends(get_current_user)):
+    if count not in [10, 20, 30]:
+        raise HTTPException(status_code=400, detail="Soru sayısı 10, 20 veya 30 olmalı")
+    
+    existing_quiz = await db.quizzes.find_one({"file_id": file_id}, {"_id": 0})
+    if existing_quiz:
+        return {"file_id": file_id, "questions": existing_quiz["questions"], "count": len(existing_quiz["questions"])}
+    
+    file_doc = await db.files.find_one({"id": file_id, "user_id": current_user["id"]}, {"_id": 0})
+    if not file_doc:
+        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+    
+    extracted_text = file_doc.get("extracted_text", "")
+    if not extracted_text:
+        raise HTTPException(status_code=400, detail="Dosyada metin bulunamadı")
+    
+    try:
+        questions = await _generate_quiz_questions(extracted_text, count)
         
-        # Stream and collect response
-        full_response = ""
-        async for event in chat.stream_message(UserMessage(text=prompt)):
-            if isinstance(event, TextDelta):
-                full_response += event.content
-            elif isinstance(event, StreamDone):
-                break
-        
-        # Parse JSON response
-        # Remove markdown code blocks if present
-        if "```json" in full_response:
-            full_response = full_response.split("```json")[1].split("```")[0].strip()
-        elif "```" in full_response:
-            full_response = full_response.split("```")[1].split("```")[0].strip()
-        
-        quiz_data = json.loads(full_response)
-        questions = quiz_data.get("questions", [])
-        
-        if len(questions) < 5:
+        if len(questions) < 3:
             raise HTTPException(status_code=500, detail="Yeterli soru oluşturulamadı")
         
-        # Save to database (use whatever we got, up to 20)
+        questions = questions[:count]
+        
         quiz_doc = {
             "file_id": file_id,
-            "questions": questions[:20],
+            "questions": questions,
+            "count": len(questions),
             "created_at": datetime.now(timezone.utc).isoformat()
         }
         await db.quizzes.insert_one(quiz_doc)
         
-        return {"file_id": file_id, "questions": questions[:20]}
+        return {"file_id": file_id, "questions": questions, "count": len(questions)}
     
     except json.JSONDecodeError as e:
-        raise HTTPException(status_code=500, detail=f"JSON parse hatası: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Soru formatı hatası: {str(e)}")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Soru oluşturma hatası: {str(e)}")
+
+@api_router.post("/regenerate-quiz/{file_id}")
+async def regenerate_quiz(file_id: str, count: int = 20, current_user: dict = Depends(get_current_user)):
+    """Delete existing quiz and generate new questions"""
+    if count not in [10, 20, 30]:
+        raise HTTPException(status_code=400, detail="Soru sayısı 10, 20 veya 30 olmalı")
+    
+    file_doc = await db.files.find_one({"id": file_id, "user_id": current_user["id"]}, {"_id": 0})
+    if not file_doc:
+        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+    
+    extracted_text = file_doc.get("extracted_text", "")
+    if not extracted_text:
+        raise HTTPException(status_code=400, detail="Dosyada metin bulunamadı")
+    
+    # Delete existing quiz
+    await db.quizzes.delete_many({"file_id": file_id})
+    
+    try:
+        questions = await _generate_quiz_questions(extracted_text, count)
+        
+        if len(questions) < 3:
+            raise HTTPException(status_code=500, detail="Yeterli soru oluşturulamadı")
+        
+        questions = questions[:count]
+        
+        quiz_doc = {
+            "file_id": file_id,
+            "questions": questions,
+            "count": len(questions),
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+        await db.quizzes.insert_one(quiz_doc)
+        
+        return {"file_id": file_id, "questions": questions, "count": len(questions)}
+    
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=500, detail=f"Soru formatı hatası: {str(e)}")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Soru oluşturma hatası: {str(e)}")
 
 @api_router.get("/quiz/{file_id}")
-async def get_quiz(file_id: str):
-    """Get quiz for a file"""
+async def get_quiz(file_id: str, current_user: dict = Depends(get_current_user)):
+    # Verify file ownership
+    file_doc = await db.files.find_one({"id": file_id, "user_id": current_user["id"]}, {"_id": 0})
+    if not file_doc:
+        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+    
     quiz_doc = await db.quizzes.find_one({"file_id": file_id}, {"_id": 0})
     if not quiz_doc:
         raise HTTPException(status_code=404, detail="Bu dosya için henüz soru oluşturulmamış")
     
-    return {"file_id": file_id, "questions": quiz_doc["questions"]}
-
-@api_router.delete("/files/{file_id}")
-async def delete_file(file_id: str):
-    """Delete a file and its associated data"""
-    result = await db.files.delete_one({"id": file_id})
-    if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
-    
-    # Delete associated audio and quiz
-    await db.audio.delete_many({"file_id": file_id})
-    await db.quizzes.delete_many({"file_id": file_id})
-    
-    return {"message": "Dosya başarıyla silindi"}
+    return {"file_id": file_id, "questions": quiz_doc["questions"], "count": len(quiz_doc["questions"])}
 
 # Include router
 app.include_router(api_router)
@@ -448,6 +576,12 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+@app.on_event("startup")
+async def startup_event():
+    # Create unique index for users
+    await db.users.create_index("email", unique=True)
+    logger.info("MongoDB indexes created")
 
 @app.on_event("shutdown")
 async def shutdown_db_client():

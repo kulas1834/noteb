@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { ArrowLeft, Volume2, FileQuestion, Loader2, Play, Pause, Trash2, Folder } from 'lucide-react';
+import { ArrowLeft, Volume2, FileQuestion, Loader2, Play, Pause, Trash2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -13,7 +13,6 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { Progress } from '@/components/ui/progress';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -34,6 +33,7 @@ const FileDetail = () => {
   const [duration, setDuration] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [showResults, setShowResults] = useState(false);
+  const [questionCount, setQuestionCount] = useState('20');
 
   useEffect(() => {
     fetchFileDetails();
@@ -47,7 +47,6 @@ const FileDetail = () => {
       const response = await axios.get(`${API}/files/${fileId}`);
       setFileDetails(response.data);
     } catch (error) {
-      console.error('Dosya detayları yüklenirken hata:', error);
       toast.error('Dosya detayları yüklenemedi');
     }
   };
@@ -71,7 +70,6 @@ const FileDetail = () => {
       setFileDetails({ ...fileDetails, category_id: value });
       toast.success('Kategori güncellendi');
     } catch (error) {
-      console.error('Kategori güncelleme hatası:', error);
       toast.error('Kategori güncellenemedi');
     }
   };
@@ -82,7 +80,6 @@ const FileDetail = () => {
       setAudioUrl(response.data.audio_url);
     } catch (error) {
       // Audio not generated yet
-      console.log('Ses henüz oluşturulmamış');
     }
   };
 
@@ -92,7 +89,6 @@ const FileDetail = () => {
       setQuiz(response.data);
     } catch (error) {
       // Quiz not generated yet
-      console.log('Sınav henüz oluşturulmamış');
     }
   };
 
@@ -103,7 +99,6 @@ const FileDetail = () => {
       setAudioUrl(response.data.audio_url);
       toast.success('Ses başarıyla oluşturuldu!');
     } catch (error) {
-      console.error('Ses oluşturma hatası:', error);
       toast.error(error.response?.data?.detail || 'Ses oluşturulamadı');
     } finally {
       setLoadingAudio(false);
@@ -113,12 +108,31 @@ const FileDetail = () => {
   const handleGenerateQuiz = async () => {
     setLoadingQuiz(true);
     try {
-      const response = await axios.post(`${API}/generate-quiz/${fileId}`);
+      const response = await axios.post(`${API}/generate-quiz/${fileId}?count=${questionCount}`);
       setQuiz(response.data);
+      setSelectedAnswers({});
+      setShowResults(false);
       toast.success('Sorular başarıyla oluşturuldu!');
     } catch (error) {
-      console.error('Soru oluşturma hatası:', error);
       toast.error(error.response?.data?.detail || 'Sorular oluşturulamadı');
+    } finally {
+      setLoadingQuiz(false);
+    }
+  };
+
+  const handleRegenerateQuiz = async () => {
+    if (!window.confirm('Mevcut sorular silinerek yeni sorular oluşturulacak. Devam edilsin mi?')) {
+      return;
+    }
+    setLoadingQuiz(true);
+    try {
+      const response = await axios.post(`${API}/regenerate-quiz/${fileId}?count=${questionCount}`);
+      setQuiz(response.data);
+      setSelectedAnswers({});
+      setShowResults(false);
+      toast.success('Sorular yenilendi!');
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'Sorular yenilenemedi');
     } finally {
       setLoadingQuiz(false);
     }
@@ -126,70 +140,53 @@ const FileDetail = () => {
 
   const togglePlay = () => {
     if (audioRef.current) {
-      if (isPlaying) {
-        audioRef.current.pause();
-      } else {
-        audioRef.current.play();
-      }
+      if (isPlaying) audioRef.current.pause();
+      else audioRef.current.play();
       setIsPlaying(!isPlaying);
     }
   };
 
   const handleTimeUpdate = () => {
-    if (audioRef.current) {
-      setCurrentTime(audioRef.current.currentTime);
-    }
+    if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
   };
 
   const handleLoadedMetadata = () => {
-    if (audioRef.current) {
-      setDuration(audioRef.current.duration);
-    }
+    if (audioRef.current) setDuration(audioRef.current.duration);
   };
 
   const handleProgressClick = (e) => {
-    if (audioRef.current) {
+    if (audioRef.current && duration) {
       const rect = e.currentTarget.getBoundingClientRect();
       const x = e.clientX - rect.left;
-      const percentage = x / rect.width;
-      audioRef.current.currentTime = percentage * duration;
+      audioRef.current.currentTime = (x / rect.width) * duration;
     }
   };
 
   const formatTime = (time) => {
     if (!time || isNaN(time)) return '0:00';
-    const minutes = Math.floor(time / 60);
-    const seconds = Math.floor(time % 60);
-    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+    const m = Math.floor(time / 60);
+    const s = Math.floor(time % 60);
+    return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
-  const handleAnswerSelect = (questionIndex, optionIndex) => {
+  const handleAnswerSelect = (qIdx, oIdx) => {
     if (showResults) return;
-    setSelectedAnswers({
-      ...selectedAnswers,
-      [questionIndex]: optionIndex
-    });
+    setSelectedAnswers({ ...selectedAnswers, [qIdx]: oIdx });
   };
 
   const handleSubmitQuiz = () => {
     setShowResults(true);
-    const correctCount = quiz.questions.filter(
-      (q, idx) => selectedAnswers[idx] === q.correct_answer
-    ).length;
-    toast.success(`Sonuç: ${correctCount} / ${quiz.questions.length} doğru!`);
+    const correct = quiz.questions.filter((q, i) => selectedAnswers[i] === q.correct_answer).length;
+    toast.success(`Sonuç: ${correct} / ${quiz.questions.length} doğru!`);
   };
 
   const handleDeleteFile = async () => {
-    if (!window.confirm('Bu dosyayı silmek istediğinizden emin misiniz?')) {
-      return;
-    }
-    
+    if (!window.confirm('Bu dosyayı silmek istediğinizden emin misiniz?')) return;
     try {
       await axios.delete(`${API}/files/${fileId}`);
       toast.success('Dosya silindi');
       navigate('/');
     } catch (error) {
-      console.error('Silme hatası:', error);
       toast.error('Dosya silinemedi');
     }
   };
@@ -204,21 +201,20 @@ const FileDetail = () => {
 
   return (
     <div className="min-h-screen bg-white pb-32">
-      {/* Header */}
       <header className="border-b border-[#E4E4E7] bg-white sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-6 py-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center">
+            <div className="flex items-center min-w-0 flex-1">
               <Button
                 data-testid="back-button"
                 variant="ghost"
                 onClick={() => navigate('/')}
-                className="mr-4"
+                className="mr-4 flex-shrink-0"
               >
                 <ArrowLeft className="w-5 h-5" />
               </Button>
-              <div>
-                <h1 className="text-2xl font-bold text-[#09090B]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+              <div className="min-w-0">
+                <h1 className="text-2xl font-bold text-[#09090B] truncate" style={{ fontFamily: 'Outfit, sans-serif' }}>
                   {fileDetails.filename}
                 </h1>
                 <p className="text-sm text-[#52525B]">
@@ -226,7 +222,7 @@ const FileDetail = () => {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-shrink-0">
               <Select
                 value={fileDetails.category_id || 'none'}
                 onValueChange={handleCategoryChange}
@@ -250,9 +246,8 @@ const FileDetail = () => {
                 data-testid="delete-file-button"
                 variant="destructive"
                 onClick={handleDeleteFile}
-                className="flex items-center gap-2"
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 className="w-4 h-4 mr-2" />
                 Sil
               </Button>
             </div>
@@ -260,7 +255,6 @@ const FileDetail = () => {
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-8">
         <Tabs defaultValue="content" className="w-full">
           <TabsList className="grid w-full grid-cols-3 mb-8">
@@ -269,27 +263,23 @@ const FileDetail = () => {
             <TabsTrigger value="quiz" data-testid="tab-quiz">Sınav Soruları</TabsTrigger>
           </TabsList>
 
-          {/* Content Tab */}
           <TabsContent value="content">
             <Card className="border border-[#E4E4E7]">
               <CardHeader>
                 <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Ders Notları</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="prose max-w-none">
-                  <pre className="whitespace-pre-wrap text-base leading-relaxed text-[#09090B]" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
-                    {fileDetails.extracted_text}
-                  </pre>
-                </div>
+                <pre className="whitespace-pre-wrap text-base leading-relaxed text-[#09090B]" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
+                  {fileDetails.extracted_text}
+                </pre>
               </CardContent>
             </Card>
           </TabsContent>
 
-          {/* Audio Tab */}
           <TabsContent value="audio">
             <Card className="border border-[#E4E4E7]">
               <CardHeader>
-                <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Sesli Anlatım</CardTitle>
+                <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Sesli Anlatım (Google TTS)</CardTitle>
               </CardHeader>
               <CardContent>
                 {!audioUrl ? (
@@ -313,25 +303,71 @@ const FileDetail = () => {
                     </Button>
                   </div>
                 ) : (
-                  <div className="space-y-4">
-                    <p className="text-[#52525B]">Ders notlarınız seslendirildi. Aşağıdaki oynatıcıdan dinleyebilirsiniz.</p>
-                  </div>
+                  <p className="text-[#52525B]">Ders notlarınız seslendirildi. Aşağıdaki oynatıcıdan dinleyebilirsiniz.</p>
                 )}
               </CardContent>
             </Card>
           </TabsContent>
 
-          {/* Quiz Tab */}
           <TabsContent value="quiz">
             <Card className="border border-[#E4E4E7]">
               <CardHeader>
-                <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Sınav Soruları (20 Soru)</CardTitle>
+                <div className="flex items-center justify-between flex-wrap gap-3">
+                  <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>
+                    Sınav Soruları {quiz && `(${quiz.count || quiz.questions.length} Soru)`}
+                  </CardTitle>
+                  {quiz && (
+                    <div className="flex items-center gap-2">
+                      <Select value={questionCount} onValueChange={setQuestionCount}>
+                        <SelectTrigger className="w-32" data-testid="question-count-select-regen">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="10">10 Soru</SelectItem>
+                          <SelectItem value="20">20 Soru</SelectItem>
+                          <SelectItem value="30">30 Soru</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        data-testid="regenerate-quiz-button"
+                        onClick={handleRegenerateQuiz}
+                        disabled={loadingQuiz}
+                        variant="outline"
+                        className="border-[#002FA7] text-[#002FA7] hover:bg-[#002FA7] hover:text-white"
+                      >
+                        {loadingQuiz ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <>
+                            <RefreshCw className="w-4 h-4 mr-2" />
+                            Soruları Yenile
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </CardHeader>
               <CardContent>
                 {!quiz ? (
                   <div className="text-center py-12">
                     <FileQuestion className="w-16 h-16 text-[#52525B] mx-auto mb-4" />
                     <p className="text-[#52525B] mb-6">Henüz soru oluşturulmamış</p>
+                    
+                    <div className="max-w-xs mx-auto mb-6">
+                      <label className="text-sm font-medium text-[#09090B] mb-2 block text-left">Soru Sayısı</label>
+                      <Select value={questionCount} onValueChange={setQuestionCount}>
+                        <SelectTrigger data-testid="question-count-select">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="10">10 Soru</SelectItem>
+                          <SelectItem value="20">20 Soru</SelectItem>
+                          <SelectItem value="30">30 Soru</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    
                     <Button
                       data-testid="generate-quiz-button"
                       onClick={handleGenerateQuiz}
@@ -341,39 +377,34 @@ const FileDetail = () => {
                       {loadingQuiz ? (
                         <>
                           <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                          Oluşturuluyor... (Bu işlem 1-2 dakika sürebilir)
+                          Oluşturuluyor...
                         </>
                       ) : (
-                        '20 Soru Oluştur'
+                        `${questionCount} Soru Oluştur`
                       )}
                     </Button>
                   </div>
                 ) : (
                   <div className="space-y-6">
-                    {quiz.questions.map((question, qIdx) => (
+                    {quiz.questions.map((q, qIdx) => (
                       <div key={qIdx} className="border border-[#E4E4E7] rounded-lg p-6">
                         <h3 className="font-semibold text-lg mb-4" style={{ fontFamily: 'Outfit, sans-serif' }}>
-                          {qIdx + 1}. {question.question}
+                          {qIdx + 1}. {q.question}
                         </h3>
                         <div className="space-y-2">
-                          {question.options.map((option, oIdx) => {
+                          {q.options.map((option, oIdx) => {
                             const isSelected = selectedAnswers[qIdx] === oIdx;
-                            const isCorrect = question.correct_answer === oIdx;
+                            const isCorrect = q.correct_answer === oIdx;
                             const showCorrect = showResults && isCorrect;
                             const showIncorrect = showResults && isSelected && !isCorrect;
-                            
                             return (
                               <div
                                 key={oIdx}
                                 data-testid={`quiz-option-${qIdx}-${oIdx}`}
                                 className={`quiz-option rounded-md p-4 ${
-                                  showCorrect
-                                    ? 'correct'
-                                    : showIncorrect
-                                    ? 'incorrect'
-                                    : isSelected
-                                    ? 'selected'
-                                    : ''
+                                  showCorrect ? 'correct' :
+                                  showIncorrect ? 'incorrect' :
+                                  isSelected ? 'selected' : ''
                                 }`}
                                 onClick={() => handleAnswerSelect(qIdx, oIdx)}
                               >
@@ -403,10 +434,10 @@ const FileDetail = () => {
                           Sonuç
                         </h3>
                         <p className="text-xl text-[#09090B]">
-                          {quiz.questions.filter((q, idx) => selectedAnswers[idx] === q.correct_answer).length} / {quiz.questions.length} doğru
+                          {quiz.questions.filter((q, i) => selectedAnswers[i] === q.correct_answer).length} / {quiz.questions.length} doğru
                         </p>
                         <p className="text-lg text-[#52525B] mt-2">
-                          Başarı Oranı: {Math.round((quiz.questions.filter((q, idx) => selectedAnswers[idx] === q.correct_answer).length / quiz.questions.length) * 100)}%
+                          Başarı Oranı: {Math.round((quiz.questions.filter((q, i) => selectedAnswers[i] === q.correct_answer).length / quiz.questions.length) * 100)}%
                         </p>
                       </div>
                     )}
@@ -418,7 +449,6 @@ const FileDetail = () => {
         </Tabs>
       </main>
 
-      {/* Audio Player - Sticky Bottom */}
       {audioUrl && (
         <div className="audio-player" data-testid="audio-player">
           <div className="max-w-7xl mx-auto">

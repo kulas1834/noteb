@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Upload, FileText, Loader2, FolderPlus, Folder, Trash2, X } from 'lucide-react';
+import { Upload, FileText, Loader2, FolderPlus, Folder, X, LogOut, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -21,6 +21,7 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -32,6 +33,7 @@ const CATEGORY_COLORS = [
 
 const Dashboard = () => {
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const [files, setFiles] = useState([]);
   const [categories, setCategories] = useState([]);
   const [uploading, setUploading] = useState(false);
@@ -41,6 +43,8 @@ const Dashboard = () => {
   const [newCategoryColor, setNewCategoryColor] = useState(CATEGORY_COLORS[0]);
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
   const [uploadCategoryId, setUploadCategoryId] = useState('none');
+  const [draggedFileId, setDraggedFileId] = useState(null);
+  const [dragOverCategory, setDragOverCategory] = useState(null);
 
   useEffect(() => {
     fetchFiles();
@@ -71,7 +75,6 @@ const Dashboard = () => {
       toast.error('Kategori adı boş olamaz');
       return;
     }
-
     try {
       await axios.post(`${API}/categories`, {
         name: newCategoryName.trim(),
@@ -83,17 +86,13 @@ const Dashboard = () => {
       setCategoryDialogOpen(false);
       fetchCategories();
     } catch (error) {
-      console.error('Kategori oluşturma hatası:', error);
       toast.error('Kategori oluşturulamadı');
     }
   };
 
   const handleDeleteCategory = async (categoryId, e) => {
     e.stopPropagation();
-    if (!window.confirm('Bu kategoriyi silmek istediğinizden emin misiniz? Bu kategorideki dosyalar kategorisiz kalacak.')) {
-      return;
-    }
-
+    if (!window.confirm('Bu kategoriyi silmek istediğinizden emin misiniz?')) return;
     try {
       await axios.delete(`${API}/categories/${categoryId}`);
       toast.success('Kategori silindi');
@@ -101,23 +100,19 @@ const Dashboard = () => {
       fetchCategories();
       fetchFiles();
     } catch (error) {
-      console.error('Kategori silme hatası:', error);
       toast.error('Kategori silinemedi');
     }
   };
 
   const handleFileUpload = async (file) => {
     if (!file) return;
-
     if (!file.name.toLowerCase().endsWith('.pdf') && !file.name.toLowerCase().endsWith('.pptx')) {
       toast.error('Sadece PDF veya PPTX dosyaları yükleyebilirsiniz');
       return;
     }
-
     setUploading(true);
     const formData = new FormData();
     formData.append('file', file);
-
     try {
       const categoryParam = uploadCategoryId !== 'none' ? `?category_id=${uploadCategoryId}` : '';
       await axios.post(`${API}/upload${categoryParam}`, formData, {
@@ -126,7 +121,6 @@ const Dashboard = () => {
       toast.success('Dosya başarıyla yüklendi!');
       fetchFiles();
     } catch (error) {
-      console.error('Yükleme hatası:', error);
       toast.error(error.response?.data?.detail || 'Dosya yüklenemedi');
     } finally {
       setUploading(false);
@@ -136,26 +130,64 @@ const Dashboard = () => {
   const handleDrag = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
-      setDragActive(true);
-    } else if (e.type === 'dragleave') {
-      setDragActive(false);
-    }
+    if (e.type === 'dragenter' || e.type === 'dragover') setDragActive(true);
+    else if (e.type === 'dragleave') setDragActive(false);
   };
 
   const handleDrop = (e) => {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       handleFileUpload(e.dataTransfer.files[0]);
     }
   };
 
   const handleFileInputChange = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      handleFileUpload(e.target.files[0]);
+    if (e.target.files && e.target.files[0]) handleFileUpload(e.target.files[0]);
+  };
+
+  // Drag-and-drop file to category
+  const handleFileDragStart = (e, fileId) => {
+    setDraggedFileId(fileId);
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleFileDragEnd = () => {
+    setDraggedFileId(null);
+    setDragOverCategory(null);
+  };
+
+  const handleCategoryDragOver = (e, categoryId) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setDragOverCategory(categoryId);
+  };
+
+  const handleCategoryDragLeave = () => {
+    setDragOverCategory(null);
+  };
+
+  const handleCategoryDrop = async (e, categoryId) => {
+    e.preventDefault();
+    setDragOverCategory(null);
+    if (!draggedFileId) return;
+    
+    const targetCategory = categoryId === 'uncategorized' ? null : categoryId;
+    try {
+      const url = targetCategory
+        ? `${API}/files/${draggedFileId}/category?category_id=${targetCategory}`
+        : `${API}/files/${draggedFileId}/category`;
+      await axios.patch(url);
+      const categoryName = categoryId === 'uncategorized' 
+        ? 'Kategorisiz' 
+        : categories.find(c => c.id === categoryId)?.name || 'kategori';
+      toast.success(`Dosya "${categoryName}" kategorisine taşındı`);
+      fetchFiles();
+    } catch (error) {
+      toast.error('Dosya taşınamadı');
+    } finally {
+      setDraggedFileId(null);
     }
   };
 
@@ -168,24 +200,40 @@ const Dashboard = () => {
   return (
     <div className="min-h-screen bg-white">
       {/* Header */}
-      <header className="border-b border-[#E4E4E7] bg-white">
-        <div className="max-w-7xl mx-auto px-6 py-6">
-          <h1 className="text-4xl sm:text-5xl font-black tracking-tight text-[#002FA7]" style={{ fontFamily: 'Outfit, sans-serif' }}>
-            NoteB
-          </h1>
-          <p className="mt-2 text-base text-[#52525B]" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
-            Ders notlarınızı sesli anlatan ve sınav soruları oluşturan akıllı asistanınız
-          </p>
+      <header className="border-b border-[#E4E4E7] bg-white sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+          <div>
+            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-[#002FA7]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+              NoteB
+            </h1>
+            <p className="text-sm text-[#52525B] mt-1" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
+              Ders notlarınızı sesli anlatan ve sınav soruları oluşturan akıllı asistanınız
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 px-3 py-2 bg-[#F4F4F5] rounded-md" data-testid="user-info">
+              <User className="w-4 h-4 text-[#52525B]" />
+              <span className="text-sm text-[#09090B] font-medium">{user?.name}</span>
+            </div>
+            <Button
+              data-testid="logout-button"
+              variant="outline"
+              onClick={logout}
+              className="border-[#E4E4E7]"
+            >
+              <LogOut className="w-4 h-4 mr-2" />
+              Çıkış
+            </Button>
+          </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-6 py-12">
+      <main className="max-w-7xl mx-auto px-6 py-8">
         {/* Upload Area */}
-        <div className="mb-12">
+        <div className="mb-10">
           {categories.length > 0 && (
             <div className="mb-4 flex items-center gap-3">
-              <label className="text-sm font-bold uppercase tracking-[0.2em] text-[#52525B]" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
+              <label className="text-xs font-bold uppercase tracking-[0.2em] text-[#52525B]" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
                 Yükleme Kategorisi:
               </label>
               <Select value={uploadCategoryId} onValueChange={setUploadCategoryId}>
@@ -209,7 +257,7 @@ const Dashboard = () => {
           
           <div
             data-testid="file-upload-area"
-            className={`file-upload-area rounded-lg p-12 text-center ${
+            className={`file-upload-area rounded-lg p-10 text-center ${
               dragActive ? 'bg-[#F4F4F5] border-[#002FA7]' : 'bg-white'
             }`}
             onDragEnter={handleDrag}
@@ -229,11 +277,11 @@ const Dashboard = () => {
             <label htmlFor="file-input" className="cursor-pointer">
               <div className="flex flex-col items-center">
                 {uploading ? (
-                  <Loader2 className="w-16 h-16 text-[#002FA7] animate-spin mb-4" />
+                  <Loader2 className="w-14 h-14 text-[#002FA7] animate-spin mb-3" />
                 ) : (
-                  <Upload className="w-16 h-16 text-[#002FA7] mb-4" />
+                  <Upload className="w-14 h-14 text-[#002FA7] mb-3" />
                 )}
-                <h3 className="text-xl font-semibold text-[#09090B] mb-2" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                <h3 className="text-xl font-semibold text-[#09090B] mb-1" style={{ fontFamily: 'Outfit, sans-serif' }}>
                   {uploading ? 'Yükleniyor...' : 'Dosya Yükle'}
                 </h3>
                 <p className="text-[#52525B] text-base">
@@ -247,9 +295,14 @@ const Dashboard = () => {
         {/* Categories Section */}
         <div className="mb-8">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-2xl font-bold text-[#09090B]" style={{ fontFamily: 'Outfit, sans-serif' }}>
-              Kategoriler
-            </h2>
+            <div>
+              <h2 className="text-2xl font-bold text-[#09090B]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                Kategoriler
+              </h2>
+              <p className="text-xs text-[#52525B] mt-1" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
+                İpucu: Dosyaları kategori sekmesine sürükleyerek taşıyabilirsiniz
+              </p>
+            </div>
             <Dialog open={categoryDialogOpen} onOpenChange={setCategoryDialogOpen}>
               <DialogTrigger asChild>
                 <Button
@@ -320,8 +373,13 @@ const Dashboard = () => {
             <button
               data-testid="filter-uncategorized"
               onClick={() => setSelectedFilter('uncategorized')}
+              onDragOver={(e) => handleCategoryDragOver(e, 'uncategorized')}
+              onDragLeave={handleCategoryDragLeave}
+              onDrop={(e) => handleCategoryDrop(e, 'uncategorized')}
               className={`px-4 py-2 rounded-md border transition-all duration-200 ${
-                selectedFilter === 'uncategorized'
+                dragOverCategory === 'uncategorized'
+                  ? 'bg-[#FFCC00] border-[#FFCC00] text-[#09090B] scale-105'
+                  : selectedFilter === 'uncategorized'
                   ? 'bg-[#002FA7] text-white border-[#002FA7]'
                   : 'bg-white text-[#09090B] border-[#E4E4E7] hover:border-[#002FA7]'
               }`}
@@ -333,12 +391,21 @@ const Dashboard = () => {
                 <button
                   data-testid={`filter-category-${cat.id}`}
                   onClick={() => setSelectedFilter(cat.id)}
+                  onDragOver={(e) => handleCategoryDragOver(e, cat.id)}
+                  onDragLeave={handleCategoryDragLeave}
+                  onDrop={(e) => handleCategoryDrop(e, cat.id)}
                   className={`px-4 py-2 pr-10 rounded-md border transition-all duration-200 flex items-center gap-2 ${
-                    selectedFilter === cat.id
+                    dragOverCategory === cat.id
+                      ? 'border-transparent text-white scale-105 shadow-lg'
+                      : selectedFilter === cat.id
                       ? 'text-white border-transparent'
                       : 'bg-white text-[#09090B] border-[#E4E4E7] hover:border-[#002FA7]'
                   }`}
-                  style={selectedFilter === cat.id ? { backgroundColor: cat.color } : {}}
+                  style={
+                    dragOverCategory === cat.id || selectedFilter === cat.id
+                      ? { backgroundColor: cat.color }
+                      : {}
+                  }
                 >
                   <Folder className="w-4 h-4" />
                   {cat.name} ({files.filter(f => f.category_id === cat.id).length})
@@ -374,8 +441,14 @@ const Dashboard = () => {
                 <Card
                   key={file.id}
                   data-testid={`file-card-${file.id}`}
-                  className="border border-[#E4E4E7] hover:border-[#002FA7] transition-all duration-200 cursor-pointer"
+                  draggable
+                  onDragStart={(e) => handleFileDragStart(e, file.id)}
+                  onDragEnd={handleFileDragEnd}
+                  className={`border border-[#E4E4E7] hover:border-[#002FA7] transition-all duration-200 cursor-pointer ${
+                    draggedFileId === file.id ? 'opacity-40' : ''
+                  }`}
                   onClick={() => navigate(`/file/${file.id}`)}
+                  style={{ cursor: draggedFileId === file.id ? 'grabbing' : 'grab' }}
                 >
                   <CardContent className="p-6">
                     <div className="flex items-start mb-4">
