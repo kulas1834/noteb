@@ -1,10 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { ArrowLeft, Volume2, FileQuestion, Loader2, Play, Pause, Trash2 } from 'lucide-react';
+import { ArrowLeft, Volume2, FileQuestion, Loader2, Play, Pause, Trash2, Folder } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select';
 import { toast } from 'sonner';
 import { Progress } from '@/components/ui/progress';
 
@@ -17,6 +24,7 @@ const FileDetail = () => {
   const audioRef = useRef(null);
   
   const [fileDetails, setFileDetails] = useState(null);
+  const [categories, setCategories] = useState([]);
   const [audioUrl, setAudioUrl] = useState(null);
   const [quiz, setQuiz] = useState(null);
   const [loadingAudio, setLoadingAudio] = useState(false);
@@ -31,6 +39,7 @@ const FileDetail = () => {
     fetchFileDetails();
     fetchAudio();
     fetchQuiz();
+    fetchCategories();
   }, [fileId]);
 
   const fetchFileDetails = async () => {
@@ -40,6 +49,30 @@ const FileDetail = () => {
     } catch (error) {
       console.error('Dosya detayları yüklenirken hata:', error);
       toast.error('Dosya detayları yüklenemedi');
+    }
+  };
+
+  const fetchCategories = async () => {
+    try {
+      const response = await axios.get(`${API}/categories`);
+      setCategories(response.data);
+    } catch (error) {
+      console.error('Kategoriler yüklenirken hata:', error);
+    }
+  };
+
+  const handleCategoryChange = async (categoryId) => {
+    try {
+      const value = categoryId === 'none' ? null : categoryId;
+      const url = value
+        ? `${API}/files/${fileId}/category?category_id=${value}`
+        : `${API}/files/${fileId}/category`;
+      await axios.patch(url);
+      setFileDetails({ ...fileDetails, category_id: value });
+      toast.success('Kategori güncellendi');
+    } catch (error) {
+      console.error('Kategori güncelleme hatası:', error);
+      toast.error('Kategori güncellenemedi');
     }
   };
 
@@ -193,15 +226,36 @@ const FileDetail = () => {
                 </p>
               </div>
             </div>
-            <Button
-              data-testid="delete-file-button"
-              variant="destructive"
-              onClick={handleDeleteFile}
-              className="flex items-center gap-2"
-            >
-              <Trash2 className="w-4 h-4" />
-              Sil
-            </Button>
+            <div className="flex items-center gap-3">
+              <Select
+                value={fileDetails.category_id || 'none'}
+                onValueChange={handleCategoryChange}
+              >
+                <SelectTrigger className="w-48" data-testid="category-select">
+                  <SelectValue placeholder="Kategori seç" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Kategorisiz</SelectItem>
+                  {categories.map(cat => (
+                    <SelectItem key={cat.id} value={cat.id}>
+                      <span className="flex items-center gap-2">
+                        <span className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
+                        {cat.name}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                data-testid="delete-file-button"
+                variant="destructive"
+                onClick={handleDeleteFile}
+                className="flex items-center gap-2"
+              >
+                <Trash2 className="w-4 h-4" />
+                Sil
+              </Button>
+            </div>
           </div>
         </div>
       </header>
@@ -271,7 +325,7 @@ const FileDetail = () => {
           <TabsContent value="quiz">
             <Card className="border border-[#E4E4E7]">
               <CardHeader>
-                <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Sınav Soruları (50 Soru)</CardTitle>
+                <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Sınav Soruları (20 Soru)</CardTitle>
               </CardHeader>
               <CardContent>
                 {!quiz ? (
@@ -290,7 +344,7 @@ const FileDetail = () => {
                           Oluşturuluyor... (Bu işlem 1-2 dakika sürebilir)
                         </>
                       ) : (
-                        '50 Soru Oluştur'
+                        '20 Soru Oluştur'
                       )}
                     </Button>
                   </div>

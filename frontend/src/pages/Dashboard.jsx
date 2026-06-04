@@ -1,22 +1,50 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Upload, FileText, Loader2 } from 'lucide-react';
+import { Upload, FileText, Loader2, FolderPlus, Folder, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  DialogFooter
+} from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select';
 import { toast } from 'sonner';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
+const CATEGORY_COLORS = [
+  '#002FA7', '#FFCC00', '#22C55E', '#EF4444',
+  '#A855F7', '#F97316', '#06B6D4', '#EC4899'
+];
+
 const Dashboard = () => {
   const navigate = useNavigate();
   const [files, setFiles] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [selectedFilter, setSelectedFilter] = useState('all');
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryColor, setNewCategoryColor] = useState(CATEGORY_COLORS[0]);
+  const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
+  const [uploadCategoryId, setUploadCategoryId] = useState('none');
 
   useEffect(() => {
     fetchFiles();
+    fetchCategories();
   }, []);
 
   const fetchFiles = async () => {
@@ -26,6 +54,55 @@ const Dashboard = () => {
     } catch (error) {
       console.error('Dosyalar yüklenirken hata:', error);
       toast.error('Dosyalar yüklenemedi');
+    }
+  };
+
+  const fetchCategories = async () => {
+    try {
+      const response = await axios.get(`${API}/categories`);
+      setCategories(response.data);
+    } catch (error) {
+      console.error('Kategoriler yüklenirken hata:', error);
+    }
+  };
+
+  const handleCreateCategory = async () => {
+    if (!newCategoryName.trim()) {
+      toast.error('Kategori adı boş olamaz');
+      return;
+    }
+
+    try {
+      await axios.post(`${API}/categories`, {
+        name: newCategoryName.trim(),
+        color: newCategoryColor
+      });
+      toast.success('Kategori oluşturuldu!');
+      setNewCategoryName('');
+      setNewCategoryColor(CATEGORY_COLORS[0]);
+      setCategoryDialogOpen(false);
+      fetchCategories();
+    } catch (error) {
+      console.error('Kategori oluşturma hatası:', error);
+      toast.error('Kategori oluşturulamadı');
+    }
+  };
+
+  const handleDeleteCategory = async (categoryId, e) => {
+    e.stopPropagation();
+    if (!window.confirm('Bu kategoriyi silmek istediğinizden emin misiniz? Bu kategorideki dosyalar kategorisiz kalacak.')) {
+      return;
+    }
+
+    try {
+      await axios.delete(`${API}/categories/${categoryId}`);
+      toast.success('Kategori silindi');
+      if (selectedFilter === categoryId) setSelectedFilter('all');
+      fetchCategories();
+      fetchFiles();
+    } catch (error) {
+      console.error('Kategori silme hatası:', error);
+      toast.error('Kategori silinemedi');
     }
   };
 
@@ -42,7 +119,8 @@ const Dashboard = () => {
     formData.append('file', file);
 
     try {
-      const response = await axios.post(`${API}/upload`, formData, {
+      const categoryParam = uploadCategoryId !== 'none' ? `?category_id=${uploadCategoryId}` : '';
+      await axios.post(`${API}/upload${categoryParam}`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       toast.success('Dosya başarıyla yüklendi!');
@@ -81,6 +159,12 @@ const Dashboard = () => {
     }
   };
 
+  const filteredFiles = files.filter(file => {
+    if (selectedFilter === 'all') return true;
+    if (selectedFilter === 'uncategorized') return !file.category_id;
+    return file.category_id === selectedFilter;
+  });
+
   return (
     <div className="min-h-screen bg-white">
       {/* Header */}
@@ -98,40 +182,177 @@ const Dashboard = () => {
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-12">
         {/* Upload Area */}
-        <div
-          data-testid="file-upload-area"
-          className={`file-upload-area rounded-lg p-12 text-center mb-12 ${
-            dragActive ? 'bg-[#F4F4F5] border-[#002FA7]' : 'bg-white'
-          }`}
-          onDragEnter={handleDrag}
-          onDragLeave={handleDrag}
-          onDragOver={handleDrag}
-          onDrop={handleDrop}
-        >
-          <input
-            type="file"
-            id="file-input"
-            data-testid="file-input"
-            className="hidden"
-            accept=".pdf,.pptx"
-            onChange={handleFileInputChange}
-            disabled={uploading}
-          />
-          <label htmlFor="file-input" className="cursor-pointer">
-            <div className="flex flex-col items-center">
-              {uploading ? (
-                <Loader2 className="w-16 h-16 text-[#002FA7] animate-spin mb-4" />
-              ) : (
-                <Upload className="w-16 h-16 text-[#002FA7] mb-4" />
-              )}
-              <h3 className="text-xl font-semibold text-[#09090B] mb-2" style={{ fontFamily: 'Outfit, sans-serif' }}>
-                {uploading ? 'Yükleniyor...' : 'Dosya Yükle'}
-              </h3>
-              <p className="text-[#52525B] text-base">
-                PDF veya PPTX dosyanızı buraya sürükleyin ya da tıklayarak seçin
-              </p>
+        <div className="mb-12">
+          {categories.length > 0 && (
+            <div className="mb-4 flex items-center gap-3">
+              <label className="text-sm font-bold uppercase tracking-[0.2em] text-[#52525B]" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
+                Yükleme Kategorisi:
+              </label>
+              <Select value={uploadCategoryId} onValueChange={setUploadCategoryId}>
+                <SelectTrigger className="w-64" data-testid="upload-category-select">
+                  <SelectValue placeholder="Kategori seçin" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Kategorisiz</SelectItem>
+                  {categories.map(cat => (
+                    <SelectItem key={cat.id} value={cat.id}>
+                      <span className="flex items-center gap-2">
+                        <span className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
+                        {cat.name}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-          </label>
+          )}
+          
+          <div
+            data-testid="file-upload-area"
+            className={`file-upload-area rounded-lg p-12 text-center ${
+              dragActive ? 'bg-[#F4F4F5] border-[#002FA7]' : 'bg-white'
+            }`}
+            onDragEnter={handleDrag}
+            onDragLeave={handleDrag}
+            onDragOver={handleDrag}
+            onDrop={handleDrop}
+          >
+            <input
+              type="file"
+              id="file-input"
+              data-testid="file-input"
+              className="hidden"
+              accept=".pdf,.pptx"
+              onChange={handleFileInputChange}
+              disabled={uploading}
+            />
+            <label htmlFor="file-input" className="cursor-pointer">
+              <div className="flex flex-col items-center">
+                {uploading ? (
+                  <Loader2 className="w-16 h-16 text-[#002FA7] animate-spin mb-4" />
+                ) : (
+                  <Upload className="w-16 h-16 text-[#002FA7] mb-4" />
+                )}
+                <h3 className="text-xl font-semibold text-[#09090B] mb-2" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                  {uploading ? 'Yükleniyor...' : 'Dosya Yükle'}
+                </h3>
+                <p className="text-[#52525B] text-base">
+                  PDF veya PPTX dosyanızı buraya sürükleyin ya da tıklayarak seçin
+                </p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        {/* Categories Section */}
+        <div className="mb-8">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-2xl font-bold text-[#09090B]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+              Kategoriler
+            </h2>
+            <Dialog open={categoryDialogOpen} onOpenChange={setCategoryDialogOpen}>
+              <DialogTrigger asChild>
+                <Button
+                  data-testid="create-category-button"
+                  className="bg-[#002FA7] hover:bg-[#002277] text-white"
+                >
+                  <FolderPlus className="w-4 h-4 mr-2" />
+                  Yeni Kategori
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Yeni Kategori Oluştur</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div>
+                    <label className="text-sm font-medium text-[#09090B] mb-2 block">Kategori Adı</label>
+                    <Input
+                      data-testid="category-name-input"
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      placeholder="örn. Matematik, Fizik, Tarih"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium text-[#09090B] mb-2 block">Renk</label>
+                    <div className="flex flex-wrap gap-2">
+                      {CATEGORY_COLORS.map(color => (
+                        <button
+                          key={color}
+                          data-testid={`color-${color}`}
+                          type="button"
+                          className={`w-10 h-10 rounded-md transition-all ${
+                            newCategoryColor === color ? 'ring-2 ring-offset-2 ring-[#09090B]' : ''
+                          }`}
+                          style={{ backgroundColor: color }}
+                          onClick={() => setNewCategoryColor(color)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button
+                    data-testid="save-category-button"
+                    onClick={handleCreateCategory}
+                    className="bg-[#002FA7] hover:bg-[#002277] text-white"
+                  >
+                    Oluştur
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              data-testid="filter-all"
+              onClick={() => setSelectedFilter('all')}
+              className={`px-4 py-2 rounded-md border transition-all duration-200 ${
+                selectedFilter === 'all'
+                  ? 'bg-[#002FA7] text-white border-[#002FA7]'
+                  : 'bg-white text-[#09090B] border-[#E4E4E7] hover:border-[#002FA7]'
+              }`}
+            >
+              Tümü ({files.length})
+            </button>
+            <button
+              data-testid="filter-uncategorized"
+              onClick={() => setSelectedFilter('uncategorized')}
+              className={`px-4 py-2 rounded-md border transition-all duration-200 ${
+                selectedFilter === 'uncategorized'
+                  ? 'bg-[#002FA7] text-white border-[#002FA7]'
+                  : 'bg-white text-[#09090B] border-[#E4E4E7] hover:border-[#002FA7]'
+              }`}
+            >
+              Kategorisiz ({files.filter(f => !f.category_id).length})
+            </button>
+            {categories.map(cat => (
+              <div key={cat.id} className="relative group">
+                <button
+                  data-testid={`filter-category-${cat.id}`}
+                  onClick={() => setSelectedFilter(cat.id)}
+                  className={`px-4 py-2 pr-10 rounded-md border transition-all duration-200 flex items-center gap-2 ${
+                    selectedFilter === cat.id
+                      ? 'text-white border-transparent'
+                      : 'bg-white text-[#09090B] border-[#E4E4E7] hover:border-[#002FA7]'
+                  }`}
+                  style={selectedFilter === cat.id ? { backgroundColor: cat.color } : {}}
+                >
+                  <Folder className="w-4 h-4" />
+                  {cat.name} ({files.filter(f => f.category_id === cat.id).length})
+                </button>
+                <button
+                  data-testid={`delete-category-${cat.id}`}
+                  onClick={(e) => handleDeleteCategory(cat.id, e)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity"
+                >
+                  <X className="w-4 h-4 text-[#EF4444]" />
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* Files List */}
@@ -140,18 +361,16 @@ const Dashboard = () => {
             Yüklenen Dosyalar
           </h2>
           
-          {files.length === 0 ? (
-            <div className="text-center py-12">
-              <img
-                src="https://images.pexels.com/photos/8947698/pexels-photo-8947698.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
-                alt="Dosya yok"
-                className="w-64 h-64 mx-auto object-cover rounded-lg mb-4 opacity-50"
-              />
-              <p className="text-[#52525B] text-lg">Henüz dosya yüklenmemiş</p>
+          {filteredFiles.length === 0 ? (
+            <div className="text-center py-12 border border-dashed border-[#E4E4E7] rounded-lg">
+              <FileText className="w-16 h-16 text-[#52525B] mx-auto mb-4 opacity-30" />
+              <p className="text-[#52525B] text-lg">
+                {files.length === 0 ? 'Henüz dosya yüklenmemiş' : 'Bu kategoride dosya yok'}
+              </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {files.map((file) => (
+              {filteredFiles.map((file) => (
                 <Card
                   key={file.id}
                   data-testid={`file-card-${file.id}`}
@@ -160,9 +379,9 @@ const Dashboard = () => {
                 >
                   <CardContent className="p-6">
                     <div className="flex items-start mb-4">
-                      <FileText className="w-8 h-8 text-[#002FA7] mr-3" />
-                      <div className="flex-1">
-                        <h3 className="font-semibold text-[#09090B] text-lg mb-1" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                      <FileText className="w-8 h-8 text-[#002FA7] mr-3 flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <h3 className="font-semibold text-[#09090B] text-lg mb-1 truncate" style={{ fontFamily: 'Outfit, sans-serif' }}>
                           {file.filename}
                         </h3>
                         <p className="text-sm text-[#52525B]">
@@ -170,7 +389,19 @@ const Dashboard = () => {
                         </p>
                       </div>
                     </div>
-                    <div className="flex gap-2 mt-4">
+                    <div className="flex flex-wrap gap-2 mt-4">
+                      {file.category_name && (
+                        <span
+                          className="px-2 py-1 text-white text-xs rounded-md flex items-center gap-1"
+                          style={{
+                            backgroundColor: categories.find(c => c.id === file.category_id)?.color || '#002FA7',
+                            fontFamily: 'IBM Plex Sans, sans-serif'
+                          }}
+                        >
+                          <Folder className="w-3 h-3" />
+                          {file.category_name}
+                        </span>
+                      )}
                       {file.has_audio && (
                         <span className="px-2 py-1 bg-[#22C55E] text-white text-xs rounded-md" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
                           Sesli

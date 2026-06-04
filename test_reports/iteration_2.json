@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 2: 19/21 backend tests passed. Categories CRUD tamamen calisiyor (create/list/delete + dosyaya atama + filtreleme + kategori silindiginde dosyalar kategorisiz oluyor). Quiz fix calisiyor (20 soru, soft-fail >=5). ElevenLabs API anahtari hala TTS uretemiyor: yeni anahtarda 'detected_unusual_activity' nedeniyle Free Tier kapatilmis. Frontend: kategori dialog + filter butonlar + dosya karti badge + FileDetail dropdown + Sonner toast hepsi calisiyor.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/generate-audio/{file_id}", "issue": "ElevenLabs hala 401 donduruyor. Yeni anahtarla curl ile dogrulandi: response {\"detail\":{\"status\":\"detected_unusual_activity\",\"message\":\"Unusual activity has been detected on your account, so Free Tier access has been disabled. This can be triggered by using a proxy or VPN, or by creating multiple free accounts. Please upgrade to a paid subscription to continue.\"}}. /v1/user endpoint'i 200 donuyor (user_3301ktaekc21eyfa8984m1nr349n, free tier, 10000 char limit) yani anahtar gecerli ama TTS bloklu. Bu uygulama hosting'in cloud IP'sinden geldigi icin tetiklenmis olabilir.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/generate-audio", "issue": "401 hata mesaji 'missing_permissions' icin sanitize edilmis ama 'detected_unusual_activity' icin ozel mesaj yok; kullanici 'API anahtari yetkisi eksik' diye yaniltici mesaj goruyor"},
+      {"endpoint": "GET /api/files", "issue": "Her dosya icin ayri audio/quiz find_one cagrisi (N+1 sorgu) - onceki iterasyondan devam ediyor"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Sesli anlatim olusturma", "issue": "ElevenLabs free tier bloklu oldugu icin buton 500 aliyor; toast bildirimi gosteriliyor (Sonner calisiyor) ancak mesaj guncel duruma uygun degil", "affected_selectors": ["[data-testid=\"generate-audio-button\"]"]}
+    ],
+    "design_issues": [
+      {"screen": "Dashboard + FileDetail", "issues": ["Tum UI Turkce, #002FA7 accent kullaniliyor, kategori chip/badge'leri renkli sekilde gosteriliyor"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_noteb.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "ElevenLabs anahtari Free Tier ve cloud IP'de bloklu - paid subscription'a yukseltilmesi veya farkli bir TTS saglayicisina (OpenAI TTS, Google TTS, Azure Speech) gecilmesi gerekiyor. Anahtar gecerli ama 'detected_unusual_activity' nedeniyle TTS calismayacak.",
+    "server.py:310 hata yakalama icine 'detected_unusual_activity' ve 'free tier' anahtar kelimelerini de ekle ki kullaniciya dogru mesaj donsun. Ornegin: 'ElevenLabs ucretsiz tier'i bu sunucudan kullanilamiyor; lutfen odemeli plana gecin veya farkli bir saglayici secin.'",
+    "Opsiyonel: TTS saglayici degisikligi (OpenAI tts-1, Azure, gTTS) - daha ucuz/stabil olabilir."
+  ],
+  "critical_code_review_comments": [
+    "server.py:310 ElevenLabs hata mesaji sanitize ediliyor ama yeni 'detected_unusual_activity' senaryosu kapsanmiyor; kullanici yaniltici 'API anahtari yetkisi eksik' goruyor.",
+    "server.py:184 Dosya base64 olarak Mongo'da saklanmaya devam ediyor - buyuk PDF/PPTX'lerde 16MB sinirina takilabilir, GridFS dusunulebilir.",
+    "server.py:202 GET /api/files icinde N+1 sorgu (her dosya icin audio/quiz find_one) - $lookup veya tek seferlik fetch ile optimize edilebilir.",
+    "server.py:283 ElevenLabs sync iterator backend event loop'unu bloke ediyor (asyncio.run_in_executor veya stream API ile sarmalanmali).",
+    "server.py:278 Metin 5000 karakterle kesiliyor ama kullaniciya bilgi verilmiyor - response'a 'truncated: true' alani eklenebilir.",
+    "Dashboard.jsx Dialog kullaniminda aria-describedby eksik (konsolda Radix warning); erisilebilirlik icin Description prop eklenmeli."
+  ],
+  "updated_files": ["/app/backend/tests/test_noteb.py", "/app/test_reports/iteration_2.json"],
+  "success_rate": {"backend": "90% (19/21 - sadece 2 audio testi ElevenLabs 3rd party blok)", "frontend": "100% (kategori CRUD UI + filter + toast + dosya navigation)"},
+  "test_credentials": "Yok (auth gerekmiyor)",
+  "seed_data_creation": "Test sirasinda PyMuPDF ile PDF olusturuldu, TEST_ prefix'li kategori/dosyalar olusturuldu ve teardown'da temizlendi.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Kategori sistemi tam calisiyor (backend 12/12 ilgili test gecti, frontend UI dogrulandi). Quiz 20 soru ile dogru sekilde calisiyor (gecti). TEK kalan sorun ElevenLabs: API anahtari gecerli ama free-tier 'detected_unusual_activity' nedeniyle TTS bloklu - bu anahtar/plan degisikligi gerektiriyor, kod tarafinda sadece hata mesaji ozellestirilebilir.",
+  "rca_of_the_issue": "ElevenLabs anahtari (134dbe...bbb70) /v1/user'da 200 donuyor (gecerli, free tier, 10000 char) ancak /v1/text-to-speech 401 + body {status:'detected_unusual_activity'} donuyor. Kaynak: ElevenLabs free tier ucretsiz hesaplarda cloud/VPN/proxy IP'lerinden TTS kullanimini engelliyor (preview konteyneri Kubernetes/cloud IP'sinden cikiyor). Cozum: (1) Paid plan, veya (2) farkli bir TTS API (OpenAI tts-1, Azure Speech, Google TTS). Backend kod tarafinda 'missing_permissions/401' kontrolu var ama bu spesifik hata mesajini yakalamiyor."
+}

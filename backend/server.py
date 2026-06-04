@@ -38,6 +38,17 @@ app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
 # Models
+class Category(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    name: str
+    color: str
+    created_at: str
+
+class CategoryCreate(BaseModel):
+    name: str
+    color: str = "#002FA7"
+
 class FileUploadResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str
@@ -45,6 +56,7 @@ class FileUploadResponse(BaseModel):
     file_type: str
     upload_date: str
     extracted_text: Optional[str] = None
+    category_id: Optional[str] = None
 
 class FileItem(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -54,6 +66,8 @@ class FileItem(BaseModel):
     upload_date: str
     has_audio: bool = False
     has_quiz: bool = False
+    category_id: Optional[str] = None
+    category_name: Optional[str] = None
 
 class AudioResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -102,8 +116,43 @@ def extract_text_from_pptx(file_bytes: bytes) -> str:
 async def root():
     return {"message": "NoteB API'ye hoş geldiniz"}
 
+# Category endpoints
+@api_router.post("/categories", response_model=Category)
+async def create_category(category: CategoryCreate):
+    """Create a new category"""
+    category_id = str(uuid.uuid4())
+    category_doc = {
+        "id": category_id,
+        "name": category.name,
+        "color": category.color,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.categories.insert_one(category_doc)
+    return Category(**category_doc)
+
+@api_router.get("/categories", response_model=List[Category])
+async def get_categories():
+    """Get all categories"""
+    categories = await db.categories.find({}, {"_id": 0}).to_list(100)
+    return categories
+
+@api_router.delete("/categories/{category_id}")
+async def delete_category(category_id: str):
+    """Delete a category"""
+    result = await db.categories.delete_one({"id": category_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Kategori bulunamadı")
+    
+    # Remove category from all files
+    await db.files.update_many(
+        {"category_id": category_id},
+        {"$set": {"category_id": None}}
+    )
+    
+    return {"message": "Kategori başarıyla silindi"}
+
 @api_router.post("/upload", response_model=FileUploadResponse)
-async def upload_file(file: UploadFile = File(...)):
+async def upload_file(file: UploadFile = File(...), category_id: Optional[str] = None):
     """Upload PDF or PPTX file"""
     if not file.filename.lower().endswith(('.pdf', '.pptx')):
         raise HTTPException(status_code=400, detail="Sadece PDF veya PPTX dosyaları desteklenmektedir")
@@ -128,7 +177,8 @@ async def upload_file(file: UploadFile = File(...)):
         "file_type": file_type,
         "upload_date": datetime.now(timezone.utc).isoformat(),
         "extracted_text": extracted_text,
-        "file_data": base64.b64encode(file_bytes).decode('utf-8')
+        "file_data": base64.b64encode(file_bytes).decode('utf-8'),
+        "category_id": category_id
     }
     
     await db.files.insert_one(file_doc)
@@ -138,13 +188,22 @@ async def upload_file(file: UploadFile = File(...)):
         filename=file.filename,
         file_type=file_type,
         upload_date=file_doc["upload_date"],
-        extracted_text=extracted_text[:200] + "..." if len(extracted_text) > 200 else extracted_text
+        extracted_text=extracted_text[:200] + "..." if len(extracted_text) > 200 else extracted_text,
+        category_id=category_id
     )
 
 @api_router.get("/files", response_model=List[FileItem])
-async def get_files():
-    """Get all uploaded files"""
-    files = await db.files.find({}, {"_id": 0, "file_data": 0, "extracted_text": 0}).to_list(100)
+async def get_files(category_id: Optional[str] = None):
+    """Get all uploaded files, optionally filtered by category"""
+    query = {}
+    if category_id:
+        query["category_id"] = category_id
+    
+    files = await db.files.find(query, {"_id": 0, "file_data": 0, "extracted_text": 0}).to_list(100)
+    
+    # Get all categories for lookup
+    categories = await db.categories.find({}, {"_id": 0}).to_list(100)
+    category_map = {c["id"]: c["name"] for c in categories}
     
     result = []
     for f in files:
@@ -159,7 +218,9 @@ async def get_files():
             file_type=f["file_type"],
             upload_date=f["upload_date"],
             has_audio=audio_exists is not None,
-            has_quiz=quiz_exists is not None
+            has_quiz=quiz_exists is not None,
+            category_id=f.get("category_id"),
+            category_name=category_map.get(f.get("category_id")) if f.get("category_id") else None
         ))
     
     return result
@@ -171,6 +232,26 @@ async def get_file_details(file_id: str):
     if not file_doc:
         raise HTTPException(status_code=404, detail="Dosya bulunamadı")
     return file_doc
+
+@api_router.patch("/files/{file_id}/category")
+async def update_file_category(file_id: str, category_id: Optional[str] = None):
+    """Assign a category to a file"""
+    file_doc = await db.files.find_one({"id": file_id}, {"_id": 0})
+    if not file_doc:
+        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+    
+    # Validate category exists if provided
+    if category_id:
+        cat = await db.categories.find_one({"id": category_id}, {"_id": 0})
+        if not cat:
+            raise HTTPException(status_code=404, detail="Kategori bulunamadı")
+    
+    await db.files.update_one(
+        {"id": file_id},
+        {"$set": {"category_id": category_id}}
+    )
+    
+    return {"message": "Kategori güncellendi", "category_id": category_id}
 
 @api_router.post("/generate-audio/{file_id}", response_model=AudioResponse)
 async def generate_audio(file_id: str):
@@ -224,7 +305,13 @@ async def generate_audio(file_id: str):
         return AudioResponse(audio_url=audio_url, file_id=file_id)
     
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Ses oluşturma hatası: {str(e)}")
+        error_msg = str(e)
+        # Sanitize error - don't leak internal headers/details
+        if "missing_permissions" in error_msg or "401" in error_msg:
+            raise HTTPException(status_code=500, detail="ElevenLabs API anahtarı yetkisi eksik. Lütfen text_to_speech izni olan bir anahtar kullanın.")
+        if "quota" in error_msg.lower():
+            raise HTTPException(status_code=500, detail="ElevenLabs kotası doldu. Lütfen daha sonra tekrar deneyin.")
+        raise HTTPException(status_code=500, detail="Ses oluşturulamadı. Lütfen tekrar deneyin.")
 
 @api_router.get("/audio/{file_id}", response_model=AudioResponse)
 async def get_audio(file_id: str):
@@ -263,11 +350,12 @@ async def generate_quiz(file_id: str):
             system_message="Sen bir eğitim asistanısın. Verilen ders notlarından Türkçe çoktan seçmeli sorular oluşturuyorsun."
         ).with_model("openai", "gpt-4o")
         
-        prompt = f"""Aşağıdaki ders notlarından tam olarak 50 adet çoktan seçmeli sınav sorusu oluştur.
+        prompt = f"""Aşağıdaki ders notlarından tam olarak 20 adet çoktan seçmeli sınav sorusu oluştur.
 
 Kurallar:
 - Her soru 4 şıklı olmalı (A, B, C, D)
 - Sorular ders notlarının içeriğini kapsamalı
+- correct_answer alanı 0-3 arası bir sayı olmalı (0=A, 1=B, 2=C, 3=D)
 - Sadece JSON formatında yanıt ver, başka açıklama ekleme
 - Format:
 {{
@@ -302,18 +390,18 @@ Ders Notları:
         quiz_data = json.loads(full_response)
         questions = quiz_data.get("questions", [])
         
-        if len(questions) < 50:
+        if len(questions) < 5:
             raise HTTPException(status_code=500, detail="Yeterli soru oluşturulamadı")
         
-        # Save to database
+        # Save to database (use whatever we got, up to 20)
         quiz_doc = {
             "file_id": file_id,
-            "questions": questions[:50],
+            "questions": questions[:20],
             "created_at": datetime.now(timezone.utc).isoformat()
         }
         await db.quizzes.insert_one(quiz_doc)
         
-        return {"file_id": file_id, "questions": questions[:50]}
+        return {"file_id": file_id, "questions": questions[:20]}
     
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=500, detail=f"JSON parse hatası: {str(e)}")
