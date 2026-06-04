@@ -307,6 +307,8 @@ async def generate_audio(file_id: str):
     except Exception as e:
         error_msg = str(e)
         # Sanitize error - don't leak internal headers/details
+        if "detected_unusual_activity" in error_msg or "free tier" in error_msg.lower():
+            raise HTTPException(status_code=500, detail="ElevenLabs ücretsiz planınız bu sunucudan kullanılamıyor. Lütfen ödemeli plana geçin veya başka bir TTS sağlayıcısı seçin.")
         if "missing_permissions" in error_msg or "401" in error_msg:
             raise HTTPException(status_code=500, detail="ElevenLabs API anahtarı yetkisi eksik. Lütfen text_to_speech izni olan bir anahtar kullanın.")
         if "quota" in error_msg.lower():
