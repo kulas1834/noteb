@@ -1,0 +1,46 @@
+{
+  "summary": "NoteB ilk test: 11 backend testinden 7 başarılı, 4 başarısız. Frontend Türkçe UI çalışıyor, dosya yükleme/listeleme/detay/silme OK. Ses üretimi ElevenLabs API anahtarı izin eksikliği nedeniyle 500 dönüyor. Quiz üretimi GPT-4o yeterli (50) soru üretemediğinde 500 dönüyor.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/generate-audio/{file_id}", "issue": "ElevenLabs 401 missing_permissions: API anahtarında 'text_to_speech' yetkisi yok. Doğrudan ElevenLabs API çağrısı 401 {status: missing_permissions} döndürüyor. Backend bunu 500 olarak istemciye iletiyor.", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/generate-quiz/{file_id}", "issue": "GPT-4o tek istekte 50 soru üretemiyor (token/streaming sınırı). Kod len(questions)<50 olduğunda HTTPException 500 'Yeterli soru oluşturulamadı' fırlatıyor. Hem kısa hem uzun test metinleriyle tekrarlanabildi.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/generate-audio", "issue": "ElevenLabs hata mesajının tamamı detail string'ine gömülmüş — ham 'headers' içeren detay sızıyor; sadece kullanıcıya dönmeden önce sanitize edilmeli"},
+      {"endpoint": "GET /api/files", "issue": "Her dosya için ayrı audio/quiz find_one çağrısı — N+1 sorgu (büyük N'de yavaşlık riski)"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Sesli anlatım oluşturma", "issue": "Buton tıklanıyor, isteğe 500 dönüyor, ancak toast görünmüyor olabilir (Sonner toaster App.js'te mount edilmemiş olabilir, doğrulanmalı). Konsola 'Ses oluşturma hatası: AxiosError' düşüyor.", "affected_selectors": ["[data-testid=\"generate-audio-button\"]"]},
+      {"flow": "Quiz üretimi", "issue": "Backend her zaman 500 döndüğü için UI quiz oluşturamıyor", "affected_selectors": ["[data-testid=\"generate-quiz-button\"]"]}
+    ],
+    "design_issues": [
+      {"screen": "Dashboard", "issues": ["Tüm UI metinleri Türkçe ✅, #002FA7 accent ✅"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_noteb.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "ElevenLabs API anahtarını text_to_speech yetkisi olan bir anahtarla değiştir (mevcut anahtar 401 missing_permissions döndürüyor). Bu sağlanmadan ses akışı çalışmaz.",
+    "Quiz üretimini yeniden tasarla: (a) batch'ler halinde (örn. 5x10 soru) üretip birleştir, ya da (b) <50 soru durumunda elde edilenle dönüp uyar, ya da (c) max_tokens yükselt/non-stream JSON mode kullan.",
+    "generate-audio hata yolunda ham ElevenLabs response header'larını dışarı sızdırma — kullanıcıya temiz mesaj döndür.",
+    "Sonner <Toaster /> bileşeninin App.js veya root'a eklendiğini doğrula (toast'ların görünürlüğü için)."
+  ],
+  "critical_code_review_comments": [
+    "server.py 305: 'len(questions) < 50' kontrolü çok katı — LLM kararsız çıktısında her zaman fail. Üretim akışına 50 garantili değil.",
+    "server.py 227: HTTPException detail içine ElevenLabs response.headers gibi internal bilgi gömülüyor (bilgi sızıntısı).",
+    "server.py 134: Dosya base64 olarak Mongo'da saklanıyor — büyük dosyalarda 16MB belge sınırına takılabilir.",
+    "server.py 196: 5000 karakterle metin kesiliyor; uzun dökümanlarda TTS yetersiz kalır, kullanıcıya bilgi verilmiyor.",
+    "Dashboard.jsx: upload progress sadece spinner — büyük PDF/PPTX'lerde yüzde gösterilmiyor.",
+    "FileDetail.jsx: audio/quiz fetch hataları sessizce yutuluyor (console.log) — kullanıcıya state ayrımı verilmiyor."
+  ],
+  "updated_files": ["/app/backend/tests/test_noteb.py", "/app/test_reports/iteration_1.json"],
+  "success_rate": {"backend": "64% (7/11)", "frontend": "70% (upload+list+detail+delete OK; audio+quiz integrationen blocked)"},
+  "test_credentials": "Yok (auth gerekmez)",
+  "seed_data_creation": "Test PDF runtime'da PyMuPDF ile üretiliyor; her test sonrası TEST_ prefix'li dosyalar siliniyor.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "ElevenLabs anahtarı text_to_speech izni gerekiyor; mevcut anahtar 401 missing_permissions. Quiz endpoint <50 soru durumunda 500 atıyor — batched üretim veya soft-fail uygulandıktan sonra retest. test_noteb.py içinde generate-audio ve generate-quiz testleri hazır.",
+  "rca_of_the_issue": "Audio: ElevenLabs API key 401 missing_permissions — doğrudan curl ile doğrulandı (status: missing_permissions, message: 'The API key you used is missing the permission text_to_speech'). Quiz: GPT-4o stream cevabı tek seferde 50 soru üretmiyor; kod len<50 ise HTTPException 500. Hem 200 hem 8000 karakterlik metinle tekrar edildi."
+}

@@ -1,34 +1,73 @@
-.App-logo {
-    height: 40vmin;
-    pointer-events: none;
+/* NoteB - Custom Styles */
+
+* {
+  box-sizing: border-box;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-    .App-logo {
-        animation: App-logo-spin infinite 20s linear;
-    }
+body {
+  font-family: 'IBM Plex Sans', sans-serif;
+  background-color: #FFFFFF;
+  color: #09090B;
 }
 
-.App-header {
-    background-color: #0f0f10;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    font-size: calc(10px + 2vmin);
-    color: white;
+h1, h2, h3, h4, h5, h6 {
+  font-family: 'Outfit', sans-serif;
 }
 
-.App-link {
-    color: #61dafb;
+.btn-primary {
+  background-color: #002FA7;
+  color: white;
+  transition: background-color 200ms ease-in-out;
 }
 
-@keyframes App-logo-spin {
-    from {
-        transform: rotate(0deg);
-    }
-    to {
-        transform: rotate(360deg);
-    }
+.btn-primary:hover {
+  background-color: #002277;
+}
+
+.audio-player {
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background-color: #FFFFFF;
+  border-top: 1px solid #E4E4E7;
+  padding: 1rem;
+  z-index: 50;
+}
+
+.file-upload-area {
+  border: 2px dashed #E4E4E7;
+  transition: all 200ms ease-in-out;
+}
+
+.file-upload-area:hover {
+  background-color: #F4F4F5;
+  border-color: #002FA7;
+}
+
+.quiz-option {
+  border: 1px solid #E4E4E7;
+  transition: all 200ms ease-in-out;
+  cursor: pointer;
+}
+
+.quiz-option:hover {
+  background-color: #F4F4F5;
+}
+
+.quiz-option.selected {
+  background-color: #FFCC00;
+  border-color: #FFCC00;
+}
+
+.quiz-option.correct {
+  background-color: #22C55E;
+  border-color: #22C55E;
+  color: white;
+}
+
+.quiz-option.incorrect {
+  background-color: #EF4444;
+  border-color: #EF4444;
+  color: white;
 }
