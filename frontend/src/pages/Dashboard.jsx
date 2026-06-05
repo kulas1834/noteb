@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Upload, FileText, Loader2, FolderPlus, Folder, X, LogOut, User } from 'lucide-react';
+import { Upload, FileText, Loader2, FolderPlus, Folder, X, LogOut, User, BarChart3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -211,6 +211,15 @@ const Dashboard = () => {
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <Button
+              data-testid="stats-button"
+              variant="outline"
+              onClick={() => navigate('/stats')}
+              className="border-[#002FA7] text-[#002FA7] hover:bg-[#002FA7] hover:text-white"
+            >
+              <BarChart3 className="w-4 h-4 mr-2" />
+              İstatistikler
+            </Button>
             <div className="flex items-center gap-2 px-3 py-2 bg-[#F4F4F5] rounded-md" data-testid="user-info">
               <User className="w-4 h-4 text-[#52525B]" />
               <span className="text-sm text-[#09090B] font-medium">{user?.name}</span>

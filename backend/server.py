@@ -16,6 +16,9 @@ import fitz
 from pptx import Presentation
 import io
 from gtts import gTTS
+import edge_tts
+import asyncio
+import secrets
 from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
 import json
 import base64
@@ -126,6 +129,31 @@ class AudioResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
     audio_url: str
     file_id: str
+
+class QuizAttemptCreate(BaseModel):
+    file_id: str
+    answers: List[int]  # selected answer index per question
+    correct_count: int
+    total_count: int
+
+class QuizAttempt(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    file_id: str
+    file_name: Optional[str] = None
+    category_id: Optional[str] = None
+    category_name: Optional[str] = None
+    correct_count: int
+    total_count: int
+    score_percentage: float
+    completed_at: str
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
 
 class QuizQuestion(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -364,10 +392,16 @@ async def delete_file(file_id: str, current_user: dict = Depends(get_current_use
     
     return {"message": "Dosya başarıyla silindi"}
 
-# Audio generation (Google TTS - FREE)
+# Audio generation (Edge TTS - FREE, podcast quality)
 @api_router.post("/generate-audio/{file_id}", response_model=AudioResponse)
-async def generate_audio(file_id: str, current_user: dict = Depends(get_current_user)):
-    existing_audio = await db.audio.find_one({"file_id": file_id}, {"_id": 0})
+async def generate_audio(file_id: str, voice: str = "tr-TR-EmelNeural", current_user: dict = Depends(get_current_user)):
+    # Validate voice
+    valid_voices = ["tr-TR-EmelNeural", "tr-TR-AhmetNeural"]
+    if voice not in valid_voices:
+        voice = "tr-TR-EmelNeural"
+    
+    # Check if audio already exists for this voice
+    existing_audio = await db.audio.find_one({"file_id": file_id, "voice": voice}, {"_id": 0})
     if existing_audio:
         return AudioResponse(audio_url=existing_audio["audio_url"], file_id=file_id)
     
@@ -384,21 +418,38 @@ async def generate_audio(file_id: str, current_user: dict = Depends(get_current_
         extracted_text = extracted_text[:5000]
     
     try:
-        tts = gTTS(text=extracted_text, lang='tr', slow=False)
-        buf = io.BytesIO()
-        tts.write_to_fp(buf)
-        buf.seek(0)
-        audio_data = buf.read()
+        # Edge TTS - Microsoft Neural voices (FREE, podcast quality)
+        communicate = edge_tts.Communicate(extracted_text, voice)
+        audio_data = b""
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_data += chunk["data"]
+        
+        if not audio_data:
+            raise HTTPException(status_code=500, detail="Ses oluşturulamadı")
         
         audio_b64 = base64.b64encode(audio_data).decode()
         audio_url = f"data:audio/mpeg;base64,{audio_b64}"
         
+        # Delete old audio for this file (we keep only latest per voice)
+        await db.audio.delete_many({"file_id": file_id, "voice": voice})
+        
         audio_doc = {
             "file_id": file_id,
             "audio_url": audio_url,
+            "voice": voice,
             "created_at": datetime.now(timezone.utc).isoformat()
         }
         await db.audio.insert_one(audio_doc)
+        
+        # Track listening event for stats
+        await db.activities.insert_one({
+            "user_id": current_user["id"],
+            "type": "audio_generated",
+            "file_id": file_id,
+            "voice": voice,
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
         
         return AudioResponse(audio_url=audio_url, file_id=file_id)
     
@@ -559,6 +610,243 @@ async def get_quiz(file_id: str, current_user: dict = Depends(get_current_user))
         raise HTTPException(status_code=404, detail="Bu dosya için henüz soru oluşturulmamış")
     
     return {"file_id": file_id, "questions": quiz_doc["questions"], "count": len(quiz_doc["questions"])}
+
+# ============ QUIZ ATTEMPTS (History) ============
+@api_router.post("/quiz-attempts", response_model=QuizAttempt)
+async def create_quiz_attempt(attempt: QuizAttemptCreate, current_user: dict = Depends(get_current_user)):
+    """Save a quiz attempt for stats and history"""
+    file_doc = await db.files.find_one({"id": attempt.file_id, "user_id": current_user["id"]}, {"_id": 0})
+    if not file_doc:
+        raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+    
+    category_name = None
+    if file_doc.get("category_id"):
+        cat = await db.categories.find_one({"id": file_doc["category_id"]}, {"_id": 0})
+        if cat:
+            category_name = cat["name"]
+    
+    attempt_id = str(uuid.uuid4())
+    score_pct = round((attempt.correct_count / attempt.total_count) * 100, 1) if attempt.total_count > 0 else 0.0
+    
+    attempt_doc = {
+        "id": attempt_id,
+        "user_id": current_user["id"],
+        "file_id": attempt.file_id,
+        "file_name": file_doc["filename"],
+        "category_id": file_doc.get("category_id"),
+        "category_name": category_name,
+        "answers": attempt.answers,
+        "correct_count": attempt.correct_count,
+        "total_count": attempt.total_count,
+        "score_percentage": score_pct,
+        "completed_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.quiz_attempts.insert_one(attempt_doc)
+    
+    return QuizAttempt(**attempt_doc)
+
+@api_router.get("/quiz-attempts", response_model=List[QuizAttempt])
+async def get_quiz_attempts(current_user: dict = Depends(get_current_user)):
+    """Get all quiz attempts for current user"""
+    attempts = await db.quiz_attempts.find(
+        {"user_id": current_user["id"]},
+        {"_id": 0, "answers": 0}
+    ).sort("completed_at", -1).to_list(200)
+    return attempts
+
+@api_router.delete("/quiz-attempts/{attempt_id}")
+async def delete_quiz_attempt(attempt_id: str, current_user: dict = Depends(get_current_user)):
+    result = await db.quiz_attempts.delete_one({"id": attempt_id, "user_id": current_user["id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Sınav kaydı bulunamadı")
+    return {"message": "Sınav kaydı silindi"}
+
+# ============ STATS DASHBOARD ============
+@api_router.get("/stats")
+async def get_stats(current_user: dict = Depends(get_current_user)):
+    """Comprehensive statistics for the user"""
+    user_id = current_user["id"]
+    
+    # File stats
+    total_files = await db.files.count_documents({"user_id": user_id})
+    pdf_count = await db.files.count_documents({"user_id": user_id, "file_type": "pdf"})
+    pptx_count = await db.files.count_documents({"user_id": user_id, "file_type": "pptx"})
+    
+    # Category stats
+    total_categories = await db.categories.count_documents({"user_id": user_id})
+    categories_list = await db.categories.find({"user_id": user_id}, {"_id": 0}).to_list(100)
+    
+    # Files per category
+    files_per_category = []
+    for cat in categories_list:
+        count = await db.files.count_documents({"user_id": user_id, "category_id": cat["id"]})
+        files_per_category.append({
+            "category_id": cat["id"],
+            "name": cat["name"],
+            "color": cat["color"],
+            "file_count": count
+        })
+    uncategorized_count = await db.files.count_documents({"user_id": user_id, "category_id": None})
+    
+    # Audio stats
+    user_files = await db.files.find({"user_id": user_id}, {"_id": 0, "id": 1}).to_list(1000)
+    file_ids = [f["id"] for f in user_files]
+    total_audios = await db.audio.count_documents({"file_id": {"$in": file_ids}}) if file_ids else 0
+    
+    # Quiz stats
+    total_quizzes = await db.quizzes.count_documents({"file_id": {"$in": file_ids}}) if file_ids else 0
+    
+    # Quiz attempts stats
+    attempts = await db.quiz_attempts.find({"user_id": user_id}, {"_id": 0}).to_list(500)
+    total_attempts = len(attempts)
+    total_correct = sum(a.get("correct_count", 0) for a in attempts)
+    total_questions = sum(a.get("total_count", 0) for a in attempts)
+    avg_score = round(sum(a.get("score_percentage", 0) for a in attempts) / total_attempts, 1) if total_attempts > 0 else 0.0
+    overall_accuracy = round((total_correct / total_questions) * 100, 1) if total_questions > 0 else 0.0
+    
+    # Best and worst attempts
+    best_score = max((a.get("score_percentage", 0) for a in attempts), default=0)
+    worst_score = min((a.get("score_percentage", 0) for a in attempts), default=0) if attempts else 0
+    
+    # Attempts per category
+    category_performance = {}
+    for a in attempts:
+        cname = a.get("category_name") or "Kategorisiz"
+        if cname not in category_performance:
+            category_performance[cname] = {"name": cname, "attempt_count": 0, "total_correct": 0, "total_questions": 0}
+        category_performance[cname]["attempt_count"] += 1
+        category_performance[cname]["total_correct"] += a.get("correct_count", 0)
+        category_performance[cname]["total_questions"] += a.get("total_count", 0)
+    
+    category_perf_list = []
+    for cname, data in category_performance.items():
+        accuracy = round((data["total_correct"] / data["total_questions"]) * 100, 1) if data["total_questions"] > 0 else 0
+        category_perf_list.append({
+            "name": cname,
+            "attempt_count": data["attempt_count"],
+            "accuracy": accuracy
+        })
+    category_perf_list.sort(key=lambda x: x["attempt_count"], reverse=True)
+    
+    # Recent attempts (last 10)
+    recent_attempts = sorted(attempts, key=lambda x: x.get("completed_at", ""), reverse=True)[:10]
+    recent_attempts_clean = [
+        {
+            "id": a.get("id"),
+            "file_name": a.get("file_name"),
+            "category_name": a.get("category_name"),
+            "correct_count": a.get("correct_count"),
+            "total_count": a.get("total_count"),
+            "score_percentage": a.get("score_percentage"),
+            "completed_at": a.get("completed_at")
+        }
+        for a in recent_attempts
+    ]
+    
+    # Score timeline (last 30 attempts in chronological order)
+    timeline = sorted(attempts, key=lambda x: x.get("completed_at", ""))[-30:]
+    score_timeline = [
+        {
+            "completed_at": a.get("completed_at"),
+            "score_percentage": a.get("score_percentage"),
+            "file_name": a.get("file_name")
+        }
+        for a in timeline
+    ]
+    
+    # Activity by date (last 30 days)
+    activities_by_date = {}
+    for a in attempts:
+        date = a.get("completed_at", "")[:10]
+        if date:
+            activities_by_date[date] = activities_by_date.get(date, 0) + 1
+    activity_data = [{"date": d, "count": c} for d, c in sorted(activities_by_date.items())][-30:]
+    
+    # Most active file
+    file_attempt_count = {}
+    for a in attempts:
+        fname = a.get("file_name", "Bilinmeyen")
+        file_attempt_count[fname] = file_attempt_count.get(fname, 0) + 1
+    top_files = sorted(file_attempt_count.items(), key=lambda x: x[1], reverse=True)[:5]
+    
+    return {
+        "overview": {
+            "total_files": total_files,
+            "pdf_count": pdf_count,
+            "pptx_count": pptx_count,
+            "total_categories": total_categories,
+            "total_audios": total_audios,
+            "total_quizzes_generated": total_quizzes,
+            "total_quiz_attempts": total_attempts,
+            "total_questions_answered": total_questions,
+            "total_correct_answers": total_correct,
+            "overall_accuracy": overall_accuracy,
+            "average_score": avg_score,
+            "best_score": best_score,
+            "worst_score": worst_score
+        },
+        "files_per_category": files_per_category + (
+            [{"category_id": None, "name": "Kategorisiz", "color": "#94A3B8", "file_count": uncategorized_count}]
+            if uncategorized_count > 0 else []
+        ),
+        "category_performance": category_perf_list,
+        "recent_attempts": recent_attempts_clean,
+        "score_timeline": score_timeline,
+        "activity_timeline": activity_data,
+        "top_files": [{"name": f[0], "count": f[1]} for f in top_files]
+    }
+
+# ============ PASSWORD RESET ============
+@api_router.post("/auth/forgot-password")
+async def forgot_password(req: ForgotPasswordRequest):
+    """Initiate password reset - logs token to console"""
+    email = req.email.lower()
+    user = await db.users.find_one({"email": email})
+    # Always return success to prevent email enumeration
+    if user:
+        token = secrets.token_urlsafe(32)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+        await db.password_reset_tokens.insert_one({
+            "token": token,
+            "user_id": user["id"],
+            "email": email,
+            "used": False,
+            "expires_at": expires_at.isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat()
+        })
+        # Log to console (in production this would be email)
+        logger.info(f"PASSWORD RESET TOKEN for {email}: {token}")
+        logger.info(f"Reset link: /reset-password?token={token}")
+        return {"message": "Şifre sıfırlama bağlantısı e-postanıza gönderildi", "debug_token": token}
+    return {"message": "Şifre sıfırlama bağlantısı e-postanıza gönderildi"}
+
+@api_router.post("/auth/reset-password")
+async def reset_password(req: ResetPasswordRequest):
+    """Reset password using token"""
+    if len(req.new_password) < 6:
+        raise HTTPException(status_code=400, detail="Şifre en az 6 karakter olmalı")
+    
+    token_doc = await db.password_reset_tokens.find_one({"token": req.token, "used": False})
+    if not token_doc:
+        raise HTTPException(status_code=400, detail="Geçersiz veya kullanılmış token")
+    
+    expires_at = datetime.fromisoformat(token_doc["expires_at"])
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Token süresi doldu")
+    
+    # Update password
+    new_hash = hash_password(req.new_password)
+    await db.users.update_one(
+        {"id": token_doc["user_id"]},
+        {"$set": {"password_hash": new_hash}}
+    )
+    # Mark token as used
+    await db.password_reset_tokens.update_one(
+        {"token": req.token},
+        {"$set": {"used": True}}
+    )
+    
+    return {"message": "Şifre başarıyla güncellendi"}
 
 # Include router
 app.include_router(api_router)

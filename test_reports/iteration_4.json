@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 4 testing (Edge TTS + Quiz Attempts + Password Reset + Stats Dashboard). Backend: 15/15 tests PASS - Edge TTS Emel/Ahmet/invalid-fallback all work and return base64 mp3, quiz-attempts POST/GET with proper user isolation + 401 unauth, forgot-password returns debug_token only for existing emails (no enumeration), reset-password validates length + token validity + prevents reuse + old password rejected after reset, /stats returns all required keys (overview with 13 fields, files_per_category, category_performance, recent_attempts, score_timeline, activity_timeline, top_files) with full user isolation. Frontend: Login/Register/ForgotPassword pages load, 'Şifremi unuttum' link visible, Dashboard 'İstatistikler' button works and navigates to /stats which renders all StatCards + PieChart correctly with real data. CRITICAL FRONTEND BUG: FileDetail.jsx crashes on render with ReferenceError 'selectedVoice is not defined' - missing useState declaration. This breaks the entire file detail page: no audio tab, no quiz tab, no quiz submission, no quiz-attempts recording from UI. All iteration-4 audio/voice UI flows are non-functional until this is fixed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/quiz-attempts", "issue": "score_percentage rounding uses round(.., 1) so 2/3 -> 66.7 (acceptable). No validation that correct_count <= total_count or that answers length matches total_count - a client could submit inconsistent payload."},
+      {"endpoint": "POST /api/auth/forgot-password", "issue": "Returns debug_token in response body - acceptable for MVP/dev but MUST be removed before production (token should only be emailed)."},
+      {"endpoint": "POST /api/generate-audio/{file_id}", "issue": "Synchronous fallback when voice invalid silently overrides without informing client; consider returning 400 or including 'voice_used' in response."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FileDetail.jsx", "issue": "ReferenceError: selectedVoice is not defined - the state variable selectedVoice and its setter setSelectedVoice are referenced on lines 98, 113, 341, 373 but never declared with useState. This causes the entire FileDetail route to crash on render (React error overlay shown). Audio tab, quiz tab, voice selection, generate-audio, regenerate-audio, generate-quiz, submit-quiz (and thus quiz-attempts POST from UI) are ALL non-functional.", "selector": "[data-testid=\"voice-select\"] and entire /file/:fileId route", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [
+      {"flow": "Quiz attempts auto-save on submit", "issue": "Cannot verify end-to-end because FileDetail page crashes before quiz can be rendered/submitted. Backend POST /api/quiz-attempts works in isolation via API tests, but the UI integration code (FileDetail.handleSubmitQuiz) is unreachable.", "affected_selectors": ["[data-testid=\"submit-quiz-button\"]"]}
+    ],
+    "design_issues": [
+      {"screen": "Stats page", "issues": ["Pie chart 'Kategorisiz: 1' label appears with a thin connector line cutting off at the slice edge (minor cosmetic). PieChart renders even with single uncategorized slice - good."]},
+      {"screen": "Dashboard & FileDetail (from prev iter)", "issues": ["Toast container still in top-right overlapping logout/delete buttons - carried over from iteration 3."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_noteb.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "[CRITICAL] Add `const [selectedVoice, setSelectedVoice] = useState('tr-TR-EmelNeural');` near top of FileDetail component (around line 36, with other useState calls). This single line will unblock the entire iteration-4 audio feature and restore the quiz flow.",
+    "After fix, retest: open a file -> audio tab -> select Ahmet -> generate -> verify mp3 plays; regenerate with Emel; quiz generate 10 -> answer some -> submit -> verify GET /api/quiz-attempts shows the attempt and /stats reflects it.",
+    "Optional: add backend validation that correct_count <= total_count and answers length == total_count in POST /api/quiz-attempts.",
+    "Production hardening: remove `debug_token` from forgot-password response and replace with real email integration.",
+    "Optional UX: when invalid voice param is supplied, return the actually-used voice in the response payload so clients aren't confused by silent fallback."
+  ],
+  "critical_code_review_comments": [
+    "FileDetail.jsx: selectedVoice/setSelectedVoice referenced but never declared - hard runtime ReferenceError. Likely lost during refactor. Must be const [selectedVoice, setSelectedVoice] = useState('tr-TR-EmelNeural').",
+    "server.py:397 generate_audio silent voice fallback (line 400-401) - swallows invalid input without feedback. Consider 400 or echo back used voice.",
+    "server.py:615 create_quiz_attempt accepts attempt.correct_count / total_count from client without server-side recomputation against stored quiz answers. A malicious client can post correct_count=999 to inflate stats. Recommend computing correctness server-side using stored quiz.questions + provided answers array.",
+    "server.py:800 forgot_password returns debug_token in body - good for testing but a production foot-gun. Gate behind ENV (e.g., DEBUG=true).",
+    "server.py:830 reset_password does not invalidate other active sessions or rotate JWT - users keep old 7-day token even after password reset. Recommend storing a 'password_changed_at' timestamp and rejecting tokens issued before it.",
+    "Stats.jsx:73 destructures `top_files`/`activity_timeline` etc. without defaulting - if backend ever omits a key the component throws. Add defaults: `const { ... top_files = [] } = stats || {}`.",
+    "FileDetail.jsx N+1 fetch on mount (fetchFileDetails + fetchAudio + fetchQuiz + fetchCategories all in parallel useEffect) - 4 separate HTTP roundtrips. Could be consolidated into one /files/:id?include=audio,quiz endpoint.",
+    "Stats.jsx pieColors variable computed but not used (line 76) - dead code.",
+    "AuthContext still stores JWT in localStorage (XSS vector) - carried over from iter 3."
+  ],
+  "updated_files": ["/app/backend/tests/test_noteb.py", "/app/test_reports/iteration_4.json"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "60% - Stats page + forgot-password page + dashboard nav all work; FileDetail completely broken by selectedVoice bug blocking audio/quiz/attempts UI flows"},
+  "test_credentials": "Tests create fresh test_a_*/test_b_*/ui_t_* users with password test123456. The pre-existing test@noteb.com/test123 not used in this iteration.",
+  "seed_data_creation": "Backend test fixtures upload TEST_a.pdf per user_a (auto-deleted on teardown). UI test created ui_t_<ts>@noteb.com and uploaded a minimal PDF (file_id captured but FileDetail crashed before any UI interaction).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "After main agent adds the missing useState for selectedVoice in FileDetail.jsx, re-run frontend test: login, upload a PDF, open file, click audio tab, verify voice-select dropdown shows Emel/Ahmet, click generate-audio-button, verify audio plays, click regenerate-audio-button after switching voice. Then quiz tab: generate 10, answer all, click submit-quiz-button, verify toast + that GET /api/quiz-attempts shows the new attempt. Backend already fully tested - no need to re-run unless server.py changes.",
+  "rca_of_the_issue": "FileDetail.jsx references selectedVoice (lines 98, 113, 341, 373) and setSelectedVoice (lines 341, 373) but the useState declaration was never added. React renders the audio tab JSX eagerly (it's just hidden by Tabs), so the ReferenceError fires on the first render of FileDetail regardless of which tab is active. Mitigation: add `const [selectedVoice, setSelectedVoice] = useState('tr-TR-EmelNeural');` alongside the other useState calls (around line 36). Reproduction: login, upload any PDF, click any file card on dashboard - error overlay appears immediately."
+}

@@ -95,9 +95,24 @@ const FileDetail = () => {
   const handleGenerateAudio = async () => {
     setLoadingAudio(true);
     try {
-      const response = await axios.post(`${API}/generate-audio/${fileId}`);
+      const response = await axios.post(`${API}/generate-audio/${fileId}?voice=${selectedVoice}`);
       setAudioUrl(response.data.audio_url);
       toast.success('Ses başarıyla oluşturuldu!');
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'Ses oluşturulamadı');
+    } finally {
+      setLoadingAudio(false);
+    }
+  };
+
+  const handleRegenerateAudio = async () => {
+    if (!window.confirm('Mevcut ses yeniden oluşturulacak. Devam edilsin mi?')) return;
+    setLoadingAudio(true);
+    setAudioUrl(null);
+    try {
+      const response = await axios.post(`${API}/generate-audio/${fileId}?voice=${selectedVoice}`);
+      setAudioUrl(response.data.audio_url);
+      toast.success('Ses yeniden oluşturuldu!');
     } catch (error) {
       toast.error(error.response?.data?.detail || 'Ses oluşturulamadı');
     } finally {
@@ -174,9 +189,23 @@ const FileDetail = () => {
     setSelectedAnswers({ ...selectedAnswers, [qIdx]: oIdx });
   };
 
-  const handleSubmitQuiz = () => {
+  const handleSubmitQuiz = async () => {
     setShowResults(true);
     const correct = quiz.questions.filter((q, i) => selectedAnswers[i] === q.correct_answer).length;
+    
+    // Save attempt to backend for stats
+    try {
+      const answers = Array.from({ length: quiz.questions.length }, (_, i) => selectedAnswers[i] ?? -1);
+      await axios.post(`${API}/quiz-attempts`, {
+        file_id: fileId,
+        answers,
+        correct_count: correct,
+        total_count: quiz.questions.length
+      });
+    } catch (error) {
+      console.error('Sınav kaydedilemedi:', error);
+    }
+    
     toast.success(`Sonuç: ${correct} / ${quiz.questions.length} doğru!`);
   };
 
@@ -279,13 +308,47 @@ const FileDetail = () => {
           <TabsContent value="audio">
             <Card className="border border-[#E4E4E7]">
               <CardHeader>
-                <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Sesli Anlatım (Google TTS)</CardTitle>
+                <div className="flex items-center justify-between flex-wrap gap-3">
+                  <CardTitle style={{ fontFamily: 'Outfit, sans-serif' }}>Sesli Anlatım (Microsoft Neural - Podcast Kalitesi)</CardTitle>
+                  {audioUrl && (
+                    <Button
+                      data-testid="regenerate-audio-button"
+                      onClick={handleRegenerateAudio}
+                      disabled={loadingAudio}
+                      variant="outline"
+                      className="border-[#002FA7] text-[#002FA7] hover:bg-[#002FA7] hover:text-white"
+                    >
+                      {loadingAudio ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <>
+                          <RefreshCw className="w-4 h-4 mr-2" />
+                          Yeniden Oluştur
+                        </>
+                      )}
+                    </Button>
+                  )}
+                </div>
               </CardHeader>
               <CardContent>
                 {!audioUrl ? (
                   <div className="text-center py-12">
                     <Volume2 className="w-16 h-16 text-[#52525B] mx-auto mb-4" />
                     <p className="text-[#52525B] mb-6">Henüz ses oluşturulmamış</p>
+                    
+                    <div className="max-w-xs mx-auto mb-6">
+                      <label className="text-sm font-medium text-[#09090B] mb-2 block text-left">Ses Seçimi</label>
+                      <Select value={selectedVoice} onValueChange={setSelectedVoice}>
+                        <SelectTrigger data-testid="voice-select">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="tr-TR-EmelNeural">Emel (Kadın - Türkçe)</SelectItem>
+                          <SelectItem value="tr-TR-AhmetNeural">Ahmet (Erkek - Türkçe)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    
                     <Button
                       data-testid="generate-audio-button"
                       onClick={handleGenerateAudio}
@@ -303,7 +366,22 @@ const FileDetail = () => {
                     </Button>
                   </div>
                 ) : (
-                  <p className="text-[#52525B]">Ders notlarınız seslendirildi. Aşağıdaki oynatıcıdan dinleyebilirsiniz.</p>
+                  <div className="space-y-4">
+                    <p className="text-[#52525B]">Ders notlarınız podcast kalitesinde seslendirildi. Aşağıdaki oynatıcıdan dinleyebilirsiniz.</p>
+                    <div className="flex items-center gap-3">
+                      <label className="text-xs font-bold uppercase tracking-[0.2em] text-[#52525B]">Ses:</label>
+                      <Select value={selectedVoice} onValueChange={setSelectedVoice}>
+                        <SelectTrigger className="w-64" data-testid="voice-select-loaded">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="tr-TR-EmelNeural">Emel (Kadın - Türkçe)</SelectItem>
+                          <SelectItem value="tr-TR-AhmetNeural">Ahmet (Erkek - Türkçe)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <span className="text-xs text-[#52525B]">Sesi değiştirmek için "Yeniden Oluştur"a tıklayın</span>
+                    </div>
+                  </div>
                 )}
               </CardContent>
             </Card>

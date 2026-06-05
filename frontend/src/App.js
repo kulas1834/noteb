@@ -7,6 +7,9 @@ import Dashboard from '@/pages/Dashboard';
 import FileDetail from '@/pages/FileDetail';
 import Login from '@/pages/Login';
 import Register from '@/pages/Register';
+import ForgotPassword from '@/pages/ForgotPassword';
+import ResetPassword from '@/pages/ResetPassword';
+import Stats from '@/pages/Stats';
 import '@/App.css';
 
 function App() {
@@ -16,16 +19,11 @@ function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
-          <Route path="/" element={
-            <ProtectedRoute>
-              <Dashboard />
-            </ProtectedRoute>
-          } />
-          <Route path="/file/:fileId" element={
-            <ProtectedRoute>
-              <FileDetail />
-            </ProtectedRoute>
-          } />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+          <Route path="/stats" element={<ProtectedRoute><Stats /></ProtectedRoute>} />
+          <Route path="/file/:fileId" element={<ProtectedRoute><FileDetail /></ProtectedRoute>} />
         </Routes>
       </BrowserRouter>
       <Toaster position="bottom-right" richColors />

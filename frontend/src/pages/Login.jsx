@@ -96,7 +96,12 @@ const Login = () => {
                 )}
               </Button>
             </form>
-            <p className="text-center text-sm text-[#52525B] mt-6">
+            <p className="text-center text-sm text-[#52525B] mt-4">
+              <Link to="/forgot-password" data-testid="forgot-password-link" className="text-[#002FA7] hover:underline">
+                Şifremi unuttum
+              </Link>
+            </p>
+            <p className="text-center text-sm text-[#52525B] mt-4">
               Hesabınız yok mu?{' '}
               <Link to="/register" data-testid="goto-register-link" className="text-[#002FA7] hover:underline font-medium">
                 Kayıt Ol
