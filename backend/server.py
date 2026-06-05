@@ -614,10 +614,26 @@ async def get_quiz(file_id: str, current_user: dict = Depends(get_current_user))
 # ============ QUIZ ATTEMPTS (History) ============
 @api_router.post("/quiz-attempts", response_model=QuizAttempt)
 async def create_quiz_attempt(attempt: QuizAttemptCreate, current_user: dict = Depends(get_current_user)):
-    """Save a quiz attempt for stats and history"""
+    """Save a quiz attempt for stats and history. Server-side validates correctness."""
     file_doc = await db.files.find_one({"id": attempt.file_id, "user_id": current_user["id"]}, {"_id": 0})
     if not file_doc:
         raise HTTPException(status_code=404, detail="Dosya bulunamadı")
+    
+    # Load actual quiz to recompute correctness server-side (prevent client tampering)
+    quiz_doc = await db.quizzes.find_one({"file_id": attempt.file_id}, {"_id": 0})
+    if not quiz_doc:
+        raise HTTPException(status_code=404, detail="Sınav bulunamadı")
+    
+    questions = quiz_doc.get("questions", [])
+    if len(attempt.answers) != len(questions):
+        raise HTTPException(status_code=400, detail="Cevap sayısı soru sayısı ile eşleşmiyor")
+    
+    # Recompute correct_count server-side
+    correct_count = sum(
+        1 for i, ans in enumerate(attempt.answers)
+        if i < len(questions) and ans == questions[i].get("correct_answer")
+    )
+    total_count = len(questions)
     
     category_name = None
     if file_doc.get("category_id"):
@@ -626,7 +642,7 @@ async def create_quiz_attempt(attempt: QuizAttemptCreate, current_user: dict = D
             category_name = cat["name"]
     
     attempt_id = str(uuid.uuid4())
-    score_pct = round((attempt.correct_count / attempt.total_count) * 100, 1) if attempt.total_count > 0 else 0.0
+    score_pct = round((correct_count / total_count) * 100, 1) if total_count > 0 else 0.0
     
     attempt_doc = {
         "id": attempt_id,
@@ -636,8 +652,8 @@ async def create_quiz_attempt(attempt: QuizAttemptCreate, current_user: dict = D
         "category_id": file_doc.get("category_id"),
         "category_name": category_name,
         "answers": attempt.answers,
-        "correct_count": attempt.correct_count,
-        "total_count": attempt.total_count,
+        "correct_count": correct_count,
+        "total_count": total_count,
         "score_percentage": score_pct,
         "completed_at": datetime.now(timezone.utc).isoformat()
     }

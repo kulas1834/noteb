@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 5 regression + new server-side validation testing. Both previous CRITICAL bugs from iteration 4 are FIXED and verified. Backend: 17/17 pytest tests PASS including 3 NEW tests for server-side quiz-attempts validation (correct_count tampering rejected, answers/questions length mismatch -> 400, all-correct path with client lying correct_count=0 still returns 100%). Frontend: full E2E (register -> upload PDF -> generate Edge TTS audio with Emel -> generate 20-question quiz -> answer all -> submit-quiz-button -> POST /api/quiz-attempts 200 -> /stats shows attempt with 15% (3/20) score and populated charts) works end-to-end. The selectedVoice ReferenceError is GONE - FileDetail renders cleanly, voice-select dropdown visible, generate-audio-button returns data:audio/mpeg;base64 audio (Edge TTS working), 80 quiz options for 20 questions, submit becomes enabled after answering all. Server-side tamper protection verified live: client POST {correct_count:999, total_count:999} -> server returned {correct_count:3, total_count:20}.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/forgot-password", "issue": "Still returns debug_token in body. Acceptable for dev, must be removed before production (gate behind DEBUG env flag)."},
+      {"endpoint": "POST /api/generate-audio/{file_id}", "issue": "Invalid voice silently falls back to Emel without echoing voice_used in response - clients can't tell which voice was used."},
+      {"endpoint": "POST /api/auth/reset-password", "issue": "Does not rotate JWT / invalidate prior sessions after password change. Old 7-day tokens remain valid post-reset."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Stats page", "issues": ["Single-attempt scatter/line chart of 'Sınav Skorları (Son 30)' renders as a lone dot when only one attempt exists - cosmetic, acceptable for MVP."]},
+      {"screen": "Toast position", "issues": ["Confirmed toast container moved to bottom-right as stated in change note - good, no longer overlaps logout button."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_noteb.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "All iteration-5 fixes verified - no critical action items remaining for iteration 5.",
+    "Pre-production hardening (low priority): (1) gate forgot-password debug_token behind DEBUG env var, (2) invalidate old JWTs on password reset via password_changed_at timestamp check, (3) optionally return voice_used in generate-audio response when invalid voice is given."
+  ],
+  "critical_code_review_comments": [
+    "server.py:615-662 - server-side correct_count recomputation now correctly uses stored quiz.questions and rejects mismatched answer length with 400. Good defensive coding.",
+    "FileDetail.jsx:37 - selectedVoice useState now declared. No remaining undefined refs.",
+    "Stats.jsx still destructures top_files/activity_timeline without defaulting - if backend omits a key, component throws. Add defaults: `const { ... top_files = [] } = stats || {}`. (Carried over from iter 4 - low priority since backend always returns all keys.)",
+    "FileDetail.jsx still issues 4 separate fetches on mount (file, audio, quiz, categories) - consider consolidating to a single ?include= endpoint for perf. (Low priority.)",
+    "AuthContext still stores JWT in localStorage (XSS vector). httpOnly cookie alternative recommended for production. (Carried over.)"
+  ],
+  "updated_files": ["/app/backend/tests/test_noteb.py", "/app/test_reports/iteration_5.json"],
+  "success_rate": {"backend": "100% (17/17 pytest)", "frontend": "100% (E2E register -> upload -> audio gen -> quiz gen -> submit -> stats all pass; no JS errors; no ReferenceError)"},
+  "test_credentials": "Tests create fresh test_a_*/test_b_*/ui_iter5_* users with password test123456. Pre-existing test@noteb.com/test123 not used.",
+  "seed_data_creation": "Backend: TEST_a.pdf uploaded per user_a (teardown deletes). Quiz generated for file_a in quiz_a fixture (module-scoped). UI E2E: ui_iter5c_<ts>@noteb.com with one PDF + one quiz + one submitted quiz-attempt (3/20 = 15%). Cheat attempt with correct_count=999 created a second attempt (server-corrected to 3/20).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 5 verifies: (a) the selectedVoice useState fix in FileDetail.jsx unblocked the entire audio/quiz UI flow, (b) the new server-side correct_count recomputation in server.py POST /api/quiz-attempts (lines ~615-662) successfully rejects client tampering and validates answers length. All 17 pytest cases pass; full UI E2E passes. No retest needed. If new features land, prior cosmetic Stats single-dot chart and toast bottom-right position can be ignored. Three minor production-hardening items remain (debug_token leak, JWT rotation on password reset, voice fallback transparency) - none are blockers.",
+  "rca_of_the_issue": "Previous iteration's blocker (selectedVoice undefined) was a missing useState declaration; main agent added `const [selectedVoice, setSelectedVoice] = useState('tr-TR-EmelNeural')` at FileDetail.jsx line 37. Confirmed via grep + live UI test - no ReferenceError on render, voice-select dropdown functional, Edge TTS returns base64 mp3. New server-side validation added to create_quiz_attempt: loads quiz_doc from db.quizzes, validates len(answers)==len(questions) (400 if not), recomputes correct_count from stored correct_answer fields - verified via test_create_quiz_attempt_server_recomputes and live UI cheat (correct_count=999 -> 3)."
+}

@@ -34,6 +34,7 @@ const FileDetail = () => {
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [showResults, setShowResults] = useState(false);
   const [questionCount, setQuestionCount] = useState('20');
+  const [selectedVoice, setSelectedVoice] = useState('tr-TR-EmelNeural');
 
   useEffect(() => {
     fetchFileDetails();

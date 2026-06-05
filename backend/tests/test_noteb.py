@@ -83,17 +83,56 @@ class TestEdgeTTS:
         assert r.json()["audio_url"].startswith("data:audio/mpeg;base64,")
 
 
+@pytest.fixture(scope="module")
+def quiz_a(user_a, file_a):
+    """Generate a real quiz for file_a so quiz-attempts validation passes."""
+    s = user_a["session"]
+    r = s.post(f"{API}/generate-quiz/{file_a}?question_count=10", timeout=180)
+    assert r.status_code == 200, f"quiz gen failed: {r.status_code} {r.text[:300]}"
+    q = r.json()
+    assert "questions" in q and len(q["questions"]) > 0
+    return q
+
+
 class TestQuizAttempts:
-    def test_create_quiz_attempt(self, user_a, file_a):
-        payload = {"file_id": file_a, "answers": [0, 1, 2], "correct_count": 2, "total_count": 3}
+    def test_create_quiz_attempt_server_recomputes(self, user_a, file_a, quiz_a):
+        # Try to cheat: send correct_count=999, total_count=999, all answers=0
+        n = len(quiz_a["questions"])
+        answers = [0] * n
+        payload = {"file_id": file_a, "answers": answers, "correct_count": 999, "total_count": 999}
         r = user_a["session"].post(f"{API}/quiz-attempts", json=payload, timeout=20)
         assert r.status_code == 200, f"{r.status_code} {r.text}"
         d = r.json()
-        assert d["file_id"] == file_a
-        assert d["correct_count"] == 2
-        assert d["total_count"] == 3
-        assert abs(d["score_percentage"] - 66.7) < 1
+        # Server must recompute - correct_count cannot be 999
+        assert d["correct_count"] != 999, "Server did not recompute correct_count!"
+        assert d["total_count"] == n, f"Server should set total_count={n}, got {d['total_count']}"
+        assert 0 <= d["correct_count"] <= n
+        # Verify score_percentage matches recomputed correct_count
+        expected_score = round((d["correct_count"] / n) * 100, 1)
+        assert abs(d["score_percentage"] - expected_score) < 0.5
         assert "id" in d
+
+    def test_create_quiz_attempt_length_mismatch_returns_400(self, user_a, file_a, quiz_a):
+        # answers length != questions length should fail
+        n = len(quiz_a["questions"])
+        bad_payload = {"file_id": file_a, "answers": [0] * (n + 1), "correct_count": 1, "total_count": n + 1}
+        r = user_a["session"].post(f"{API}/quiz-attempts", json=bad_payload, timeout=20)
+        assert r.status_code == 400, f"expected 400, got {r.status_code} {r.text}"
+
+    def test_create_quiz_attempt_all_correct(self, user_a, file_a, quiz_a):
+        # Send the actual correct answers - should get 100% from server
+        correct_answers = [q["correct_answer"] for q in quiz_a["questions"]]
+        payload = {
+            "file_id": file_a,
+            "answers": correct_answers,
+            "correct_count": 0,  # lie - say 0
+            "total_count": len(correct_answers)
+        }
+        r = user_a["session"].post(f"{API}/quiz-attempts", json=payload, timeout=20)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["correct_count"] == len(correct_answers), "Server should compute all correct"
+        assert d["score_percentage"] == 100.0
 
     def test_list_quiz_attempts(self, user_a, file_a):
         r = user_a["session"].get(f"{API}/quiz-attempts", timeout=20)
