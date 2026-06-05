@@ -1,64 +1,52 @@
 # NoteB - Ürün Gereksinim Dokümanı (PRD)
 
 ## Orijinal Problem Statement
-PPTX ve PDF ile var olan ders notlarımı yüklediğimde bana sesli olarak anlatabilecek bir web sitesi istiyorum. Birde bu PPTX ve PDF dosyalarının içeresindeki bilgilerle bana örnek 50 (sonradan 20'ye düşürüldü, sonra parametreli 10/20/30 yapıldı) adet çoktan seçmeli sınav sorusu hazırlamış olsun. Web Sitesinin adı "NoteB" olsun.
+PPTX ve PDF ile var olan ders notlarımı yüklediğimde bana sesli olarak anlatabilecek bir web sitesi istiyorum. Birde bu PPTX ve PDF dosyalarının içeresindeki bilgilerle bana örnek 50 (sonradan 20 → parametreli 10/20/30) adet çoktan seçmeli sınav sorusu hazırlamış olsun. Web Sitesinin adı "NoteB" olsun.
 
-## Kullanıcı Tercihleri ve Sonraki Talepleri
-- TTS: ElevenLabs → **Google TTS (gTTS, ücretsiz)**
-- AI Model: GPT-4o (Emergent LLM Key ile)
-- Dil: Sadece Türkçe
-- Tasarım: Swiss & High-Contrast (Outfit + IBM Plex Sans, IKB Blue accent)
-- **Çoklu kullanıcı**: JWT-based authentication
-- **Soru sayısı**: Parametreli (10/20/30)
-- **Soru yenileme**: Regenerate endpoint
-- **Kategori sürükleme**: Drag-and-drop ile dosyaları kategorilere taşıma
-
-## Kullanıcı Personası
-Eğitim materyallerini sesli dinleyerek ve test çözerek öğrenmek isteyen, dosyalarını kategorize etmek isteyen öğrenciler.
-
-## Çekirdek Gereksinimler
-1. PDF ve PPTX dosya yükleme
-2. Dosya içeriğini Google TTS ile sesli anlatma (Türkçe)
-3. Dosya içeriğinden 10/20/30 çoktan seçmeli sınav sorusu üretme (GPT-4o)
-4. Soruları yeniden oluşturma/yenileme
-5. Kullanıcı tanımlı kategoriler ile dosyaları organize etme
-6. Drag-and-drop ile dosyaları kategorilere taşıma
-7. Çoklu kullanıcı (her kullanıcıya özel izole depolama)
+## Kullanıcı Talepleri Zaman Çizelgesi
+1. (Initial) NoteB + PDF/PPTX + TTS + 50 quiz
+2. ElevenLabs anahtarı + soru sayısı 20 + kategori sistemi
+3. Google TTS + JWT auth + parametreli 10/20/30 + regenerate + drag-drop
+4. **Edge TTS (podcast kalitesi)** + quiz attempt geçmişi + şifre sıfırlama + **detaylı istatistikler dashboard'u**
 
 ## Mimari
-- **Backend**: FastAPI + MongoDB + PyMuPDF (PDF) + python-pptx (PPTX) + gTTS (Google TTS) + emergentintegrations (GPT-4o) + JWT/bcrypt
-- **Frontend**: React + shadcn/ui + sonner toast + lucide-react + HTML5 native drag-and-drop
-- **Auth**: JWT (7 gün), Authorization Bearer header + httpOnly cookie
+- **Backend**: FastAPI + MongoDB + PyMuPDF + python-pptx + **edge-tts** (Microsoft Neural, ücretsiz, podcast kalitesi) + emergentintegrations (GPT-4o) + JWT/bcrypt
+- **Frontend**: React + shadcn/ui + sonner + lucide-react + **recharts** + HTML5 native drag-drop
+- **Auth**: JWT (7 gün), Authorization Bearer header
 
 ## Tamamlanan Özellikler (06.2026)
-- [x] **JWT Authentication**: Register, Login, Logout, /me endpoint
-- [x] **User Isolation**: Tüm endpoint'ler user_id ile scope edilmiş
-- [x] Dashboard - drag-drop dosya yükleme UI
-- [x] PDF/PPTX metin çıkarma
-- [x] Dosya listesi ve detay sayfası
-- [x] Tab tabanlı içerik / sesli anlatım / sınav görünümü
-- [x] **Google TTS (gTTS) entegrasyonu** - ÜCRETSİZ, Türkçe destekli
-- [x] GPT-4o ile **parametreli (10/20/30) çoktan seçmeli soru** üretimi
-- [x] **Quiz regenerate** endpoint ve butonu
-- [x] Quiz çözme ve sonuç gösterimi
-- [x] Kategori sistemi (oluştur/sil/dosyaya ata/filtrele)
-- [x] **HTML5 drag-and-drop** ile dosyaları kategori sekmelerine taşıma
-- [x] Sonner toast bildirimleri (bottom-right)
-- [x] Dosya silme
+- [x] **JWT Authentication** (Register/Login/Logout/Me/ForgotPassword/ResetPassword)
+- [x] **User Isolation** - Tüm endpoint'ler user_id scoped
+- [x] PDF/PPTX yükleme, metin çıkarma, drag-drop
+- [x] **Edge TTS (Microsoft Neural)** podcast kalitesinde sesli anlatım - Emel & Ahmet sesleri
+- [x] Ses **yeniden oluşturma** (voice değiştirip yeniden üretme)
+- [x] GPT-4o ile parametreli (10/20/30) çoktan seçmeli soru üretimi
+- [x] Quiz **yeniden oluşturma** (regenerate)
+- [x] Quiz çözme + **server-side tamper protection** (cheat-proof scoring)
+- [x] **Quiz Attempt geçmişi** kaydetme & listeleme
+- [x] **Kategori sistemi** + drag-and-drop ile dosya taşıma
+- [x] **DETAYLI İSTATİSTİKLER DASHBOARD'U** (/stats):
+  - 8 ana metrik kartı (toplam dosya/kategori/ses/quiz/sınav/doğruluk/en iyi-en düşük skor)
+  - **LineChart**: Son 30 sınav skor trendi
+  - **PieChart**: Kategoriye göre dosya dağılımı
+  - **BarChart**: Kategoriye göre başarı + günlük aktivite
+  - En çok çalışılan top 5 dosya
+  - Son sınavlar tablosu (renkli skor badge'leri)
+- [x] **Şifre Sıfırlama** akışı (forgot-password / reset-password sayfaları)
+- [x] Sonner toast (bottom-right)
 
-## Test Sonuçları
-- Backend: 31/31 test geçti (100%)
-- Frontend: Tüm kritik akışlar çalışıyor (100%)
+## Test Sonuçları (Iteration 5)
+- Backend: **17/17 test geçti (%100)**
+- Frontend: **%100 E2E** (kayıt → upload → ses → quiz → submit → istatistikler)
+- Server-side tamper koruması verified (client cheat → server düzeltir)
 
-## Bilinen Minor Konular
-- JWT stateless: Logout sonrası 7 günlük token hala geçerli (frontend localStorage temizler)
-- GET /api/files N+1 sorgu (her dosya için audio/quiz find_one) — performans iyileştirmesi gerekirse $lookup ile birleştirilebilir
+## Bilinen Minor (Production Hardening)
+- `forgot-password` response'ta `debug_token` var (production'da kaldırılmalı)
+- Şifre değişikliğinde eski JWT'ler invalidate olmuyor (7 günlük token geçerli kalır)
+- Geçersiz voice parametresi sessizce Emel'e fallback (voice_used response'ta yok)
 
-## Sonraki Adımlar / Backlog
-- **P1**: Quiz sonuçlarını PDF olarak indirme (paylaşılabilir rapor)
-- **P1**: Çalışma istatistikleri ve ilerleme takibi dashboard
-- **P2**: Şifre sıfırlama akışı
-- **P2**: Dosya yükleme progress bar
-- **P2**: Quiz cevap geçmişi (kullanıcı son çözdüğü doğru/yanlışları görsün)
-- **P2**: Kategori içinde dosya sıralaması (alfabetik / tarih)
-- **P3**: GridFS ile büyük dosya desteği (>16MB)
+## Backlog
+- **P1**: Production hardening (debug_token gating, JWT rotation, voice transparency)
+- **P2**: Quiz sonuçlarını PDF olarak indirme
+- **P2**: Stats sayfasında zaman aralığı filtreleri (haftalık/aylık)
+- **P3**: GridFS ile büyük dosya desteği
