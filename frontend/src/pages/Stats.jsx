@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import {
   BarChart3, FileText, FolderTree, Mic, BookOpenCheck, Target,
-  TrendingUp, Award, AlertCircle, Calendar, ArrowLeft, Loader2, Trophy
+  TrendingUp, Award, AlertCircle, Calendar, ArrowLeft, Loader2, Trophy,
+  Flame, CalendarCheck, Clock
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -70,7 +71,7 @@ const Stats = () => {
 
   if (!stats) return null;
 
-  const { overview, files_per_category, category_performance, recent_attempts, score_timeline, activity_timeline, top_files } = stats;
+  const { overview, streak, files_per_category, category_performance, recent_attempts, score_timeline, activity_timeline, top_files } = stats;
   const hasData = overview.total_files > 0 || overview.total_quiz_attempts > 0;
 
   const pieColors = files_per_category.map(c => c.color);
@@ -118,6 +119,153 @@ const Stats = () => {
           </Card>
         ) : (
           <>
+            {/* Streak Widget - Hero */}
+            {streak && (
+              <section data-testid="streak-widget">
+                <Card className={`border-2 ${
+                  streak.status === 'active' ? 'border-[#F97316]' :
+                  streak.status === 'at_risk' ? 'border-[#FFCC00]' :
+                  'border-[#E4E4E7]'
+                }`}>
+                  <CardContent className="p-6">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                      {/* Current Streak - Hero */}
+                      <div className="md:col-span-1 flex items-center gap-4">
+                        <div className={`relative w-20 h-20 rounded-lg flex items-center justify-center ${
+                          streak.current_streak > 0 ? 'bg-gradient-to-br from-[#F97316] to-[#EF4444]' : 'bg-[#F4F4F5]'
+                        }`}>
+                          <Flame 
+                            className={`w-12 h-12 ${streak.current_streak > 0 ? 'text-white' : 'text-[#52525B]'}`}
+                            strokeWidth={streak.current_streak > 0 ? 2.5 : 2}
+                          />
+                          {streak.status === 'active' && streak.current_streak >= 3 && (
+                            <div className="absolute -top-2 -right-2 bg-[#FFCC00] text-[#09090B] text-xs font-black px-2 py-1 rounded-full">
+                              🔥
+                            </div>
+                          )}
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#52525B]" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
+                            Mevcut Seri
+                          </p>
+                          <p className="text-5xl font-black text-[#09090B] leading-none" style={{ fontFamily: 'Outfit, sans-serif' }} data-testid="current-streak-value">
+                            {streak.current_streak}
+                          </p>
+                          <p className="text-sm text-[#52525B] mt-1">
+                            {streak.current_streak === 1 ? 'gün' : 'gün'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Status Message */}
+                      <div className="md:col-span-1 flex flex-col justify-center">
+                        {streak.status === 'active' && streak.current_streak > 0 && (
+                          <>
+                            <p className="text-lg font-bold text-[#22C55E]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                              🎉 Harika gidiyorsun!
+                            </p>
+                            <p className="text-sm text-[#52525B] mt-1">
+                              Bugün çalışmaya devam ettin. Serini sürdür!
+                            </p>
+                          </>
+                        )}
+                        {streak.status === 'at_risk' && (
+                          <>
+                            <p className="text-lg font-bold text-[#F97316]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                              ⚠️ Serin tehlikede!
+                            </p>
+                            <p className="text-sm text-[#52525B] mt-1">
+                              Bugün bir sınav çöz, {streak.current_streak} günlük serini koru!
+                            </p>
+                          </>
+                        )}
+                        {streak.status === 'broken' && streak.longest_streak > 0 && (
+                          <>
+                            <p className="text-lg font-bold text-[#52525B]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                              Yeni bir seri başlat!
+                            </p>
+                            <p className="text-sm text-[#52525B] mt-1">
+                              Bugün bir sınav çözerek yeni bir seriye başla.
+                            </p>
+                          </>
+                        )}
+                        {streak.status === 'broken' && streak.longest_streak === 0 && (
+                          <>
+                            <p className="text-lg font-bold text-[#002FA7]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                              İlk serini başlat!
+                            </p>
+                            <p className="text-sm text-[#52525B] mt-1">
+                              Bir sınav çözerek çalışma serine başla.
+                            </p>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Stats */}
+                      <div className="md:col-span-1 grid grid-cols-2 gap-3">
+                        <div className="bg-[#F4F4F5] rounded-md p-3" data-testid="longest-streak">
+                          <div className="flex items-center gap-2 mb-1">
+                            <Trophy className="w-4 h-4 text-[#FFCC00]" />
+                            <p className="text-xs font-bold uppercase tracking-wider text-[#52525B]">En Uzun</p>
+                          </div>
+                          <p className="text-2xl font-black text-[#09090B]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                            {streak.longest_streak}
+                          </p>
+                          <p className="text-xs text-[#52525B]">gün</p>
+                        </div>
+                        <div className="bg-[#F4F4F5] rounded-md p-3" data-testid="total-study-days">
+                          <div className="flex items-center gap-2 mb-1">
+                            <CalendarCheck className="w-4 h-4 text-[#22C55E]" />
+                            <p className="text-xs font-bold uppercase tracking-wider text-[#52525B]">Toplam</p>
+                          </div>
+                          <p className="text-2xl font-black text-[#09090B]" style={{ fontFamily: 'Outfit, sans-serif' }}>
+                            {streak.total_study_days}
+                          </p>
+                          <p className="text-xs text-[#52525B]">çalışma günü</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Achievement Badges */}
+                    {streak.longest_streak >= 3 && (
+                      <div className="mt-6 pt-6 border-t border-[#E4E4E7]">
+                        <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#52525B] mb-3" style={{ fontFamily: 'IBM Plex Sans, sans-serif' }}>
+                          Kazanılan Rozetler
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {streak.longest_streak >= 3 && (
+                            <span className="px-3 py-1.5 bg-[#FFCC00] text-[#09090B] text-sm font-bold rounded-md flex items-center gap-1" data-testid="badge-3-days">
+                              🔥 3 Gün Serisi
+                            </span>
+                          )}
+                          {streak.longest_streak >= 7 && (
+                            <span className="px-3 py-1.5 bg-[#F97316] text-white text-sm font-bold rounded-md flex items-center gap-1" data-testid="badge-7-days">
+                              ⚡ Haftalık Şampiyon
+                            </span>
+                          )}
+                          {streak.longest_streak >= 14 && (
+                            <span className="px-3 py-1.5 bg-[#EF4444] text-white text-sm font-bold rounded-md flex items-center gap-1" data-testid="badge-14-days">
+                              💎 İki Hafta Ustası
+                            </span>
+                          )}
+                          {streak.longest_streak >= 30 && (
+                            <span className="px-3 py-1.5 bg-gradient-to-r from-[#A855F7] to-[#EC4899] text-white text-sm font-bold rounded-md flex items-center gap-1" data-testid="badge-30-days">
+                              👑 Aylık Efsane
+                            </span>
+                          )}
+                          {streak.total_study_days >= 10 && (
+                            <span className="px-3 py-1.5 bg-[#22C55E] text-white text-sm font-bold rounded-md flex items-center gap-1" data-testid="badge-10-study-days">
+                              📚 Çalışkan Öğrenci
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </section>
+            )}
+
             {/* Overview Stats */}
             <section>
               <h2 className="text-2xl font-bold text-[#09090B] mb-4" style={{ fontFamily: 'Outfit, sans-serif' }}>

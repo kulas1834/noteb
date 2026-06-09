@@ -221,3 +221,102 @@ class TestStats:
         assert d["overview"]["total_quiz_attempts"] == 0
         for a in d["recent_attempts"]:
             assert a.get("file_name") != "TEST_a.pdf"
+
+
+# ============ STREAK TESTS (iteration 6) ============
+class TestStreak:
+    """GET /api/stats -> streak field tests"""
+
+    def test_streak_field_present_with_required_keys(self, user_a):
+        r = user_a["session"].get(f"{API}/stats", timeout=30)
+        assert r.status_code == 200
+        d = r.json()
+        assert "streak" in d, "streak field missing in /api/stats response"
+        s = d["streak"]
+        for k in ["current_streak", "longest_streak", "status", "last_activity_date", "total_study_days"]:
+            assert k in s, f"streak.{k} missing"
+        assert s["status"] in ("active", "at_risk", "broken")
+        assert isinstance(s["current_streak"], int)
+        assert isinstance(s["longest_streak"], int)
+        assert isinstance(s["total_study_days"], int)
+
+    def test_streak_zero_when_no_attempts(self):
+        """Fresh user with no attempts -> status=broken, all counters 0"""
+        s = requests.Session()
+        email = f"test_streak_zero_{uuid.uuid4().hex[:8]}@noteb.com"
+        token = _register(s, email, "test123456", "Streak Zero")
+        s.headers.update({"Authorization": f"Bearer {token}"})
+        s.cookies.clear()
+        try:
+            r = s.get(f"{API}/stats", timeout=30)
+            assert r.status_code == 200
+            st = r.json()["streak"]
+            assert st["current_streak"] == 0
+            assert st["longest_streak"] == 0
+            assert st["total_study_days"] == 0
+            assert st["status"] == "broken"
+            assert st["last_activity_date"] in (None, "")
+        finally:
+            s.close()
+
+    def test_streak_active_after_one_attempt_today(self):
+        """Fresh user submits 1 quiz attempt today -> current_streak=1, status=active"""
+        s = requests.Session()
+        email = f"test_streak_active_{uuid.uuid4().hex[:8]}@noteb.com"
+        token = _register(s, email, "test123456", "Streak Active")
+        s.headers.update({"Authorization": f"Bearer {token}"})
+        s.cookies.clear()
+        try:
+            up = s.post(f"{API}/upload",
+                        files={"file": ("TEST_streak.pdf", make_test_pdf(), "application/pdf")},
+                        timeout=60)
+            assert up.status_code == 200
+            fid = up.json()["id"]
+            q = s.post(f"{API}/generate-quiz/{fid}?question_count=10", timeout=180)
+            assert q.status_code == 200, q.text
+            questions = q.json()["questions"]
+            n = len(questions)
+            r = s.post(f"{API}/quiz-attempts", json={
+                "file_id": fid,
+                "answers": [0] * n,
+                "correct_count": 0,
+                "total_count": n,
+            }, timeout=20)
+            assert r.status_code == 200, r.text
+
+            st = s.get(f"{API}/stats", timeout=30).json()["streak"]
+            assert st["current_streak"] == 1, f"expected 1, got {st}"
+            assert st["status"] == "active"
+            assert st["longest_streak"] >= 1
+            assert st["total_study_days"] == 1
+            from datetime import datetime as _dt, timezone as _tz
+            today = _dt.now(_tz.utc).date().isoformat()
+            assert st["last_activity_date"] == today
+
+            # Submit a second attempt SAME day -> streak should still be 1 (unique day count)
+            r2 = s.post(f"{API}/quiz-attempts", json={
+                "file_id": fid,
+                "answers": [0] * n,
+                "correct_count": 0,
+                "total_count": n,
+            }, timeout=20)
+            assert r2.status_code == 200
+            st2 = s.get(f"{API}/stats", timeout=30).json()["streak"]
+            assert st2["current_streak"] == 1, f"same-day attempts should not bump streak, got {st2}"
+            assert st2["total_study_days"] == 1, "total_study_days must count unique days only"
+            s.delete(f"{API}/files/{fid}", timeout=30)
+        finally:
+            s.close()
+
+    def test_streak_user_isolation(self, user_a, user_b):
+        """User A streak should not appear for user B"""
+        a = user_a["session"].get(f"{API}/stats", timeout=30).json()["streak"]
+        b = user_b["session"].get(f"{API}/stats", timeout=30).json()["streak"]
+        # user_b has no attempts (created files only for upload? no - user_b never uploaded)
+        assert b["current_streak"] == 0
+        assert b["longest_streak"] == 0
+        assert b["total_study_days"] == 0
+        assert b["status"] == "broken"
+        # user_a has attempts from earlier tests
+        assert a["total_study_days"] >= 1
+        assert a["status"] in ("active", "at_risk")

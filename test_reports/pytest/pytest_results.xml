@@ -1,1 +1,46 @@
-<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="17" time="18.127" timestamp="2026-06-05T00:06:25.993653+00:00" hostname="agent-env-cc9ee77a-ddc2-4645-90c3-57f9d575608c"><testcase classname="backend.tests.test_noteb.TestEdgeTTS" name="test_generate_audio_emel" time="1.085" /><testcase classname="backend.tests.test_noteb.TestEdgeTTS" name="test_generate_audio_ahmet" time="0.468" /><testcase classname="backend.tests.test_noteb.TestEdgeTTS" name="test_invalid_voice_fallback_to_emel" time="0.072" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_create_quiz_attempt_server_recomputes" time="13.389" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_create_quiz_attempt_length_mismatch_returns_400" time="0.218" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_create_quiz_attempt_all_correct" time="0.058" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_list_quiz_attempts" time="0.063" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_quiz_attempts_user_isolation" time="0.500" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_quiz_attempts_requires_auth" time="0.101" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_forgot_password_existing" time="0.100" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_forgot_password_unknown_email" time="0.100" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_reset_password_short" time="0.129" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_reset_password_invalid_token" time="0.110" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_reset_password_success_and_token_reuse" time="1.177" /><testcase classname="backend.tests.test_noteb.TestStats" name="test_stats_requires_auth" time="0.097" /><testcase classname="backend.tests.test_noteb.TestStats" name="test_stats_full_response" time="0.068" /><testcase classname="backend.tests.test_noteb.TestStats" name="test_stats_user_isolation" time="0.114" /></testsuite></testsuites>
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="0" tests="21" time="31.107" timestamp="2026-06-05T00:19:17.765246+00:00" hostname="agent-env-cc9ee77a-ddc2-4645-90c3-57f9d575608c"><testcase classname="backend.tests.test_noteb.TestEdgeTTS" name="test_generate_audio_emel" time="0.907" /><testcase classname="backend.tests.test_noteb.TestEdgeTTS" name="test_generate_audio_ahmet" time="0.616" /><testcase classname="backend.tests.test_noteb.TestEdgeTTS" name="test_invalid_voice_fallback_to_emel" time="0.072" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_create_quiz_attempt_server_recomputes" time="12.113" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_create_quiz_attempt_length_mismatch_returns_400" time="0.058" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_create_quiz_attempt_all_correct" time="0.056" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_list_quiz_attempts" time="0.051" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_quiz_attempts_user_isolation" time="0.635" /><testcase classname="backend.tests.test_noteb.TestQuizAttempts" name="test_quiz_attempts_requires_auth" time="0.214" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_forgot_password_existing" time="0.141" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_forgot_password_unknown_email" time="0.122" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_reset_password_short" time="0.097" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_reset_password_invalid_token" time="0.121" /><testcase classname="backend.tests.test_noteb.TestPasswordReset" name="test_reset_password_success_and_token_reuse" time="1.256" /><testcase classname="backend.tests.test_noteb.TestStats" name="test_stats_requires_auth" time="0.107" /><testcase classname="backend.tests.test_noteb.TestStats" name="test_stats_full_response" time="0.060"><failure message="AssertionError: Internal Server Error&#10;assert 500 == 200&#10; +  where 500 = &lt;Response [500]&gt;.status_code">backend/tests/test_noteb.py:203: in test_stats_full_response
+    assert r.status_code == 200, r.text
+E   AssertionError: Internal Server Error
+E   assert 500 == 200
+E    +  where 500 = &lt;Response [500]&gt;.status_code</failure></testcase><testcase classname="backend.tests.test_noteb.TestStats" name="test_stats_user_isolation" time="0.057" /><testcase classname="backend.tests.test_noteb.TestStreak" name="test_streak_field_present_with_required_keys" time="0.056"><failure message="assert 500 == 200&#10; +  where 500 = &lt;Response [500]&gt;.status_code">backend/tests/test_noteb.py:232: in test_streak_field_present_with_required_keys
+    assert r.status_code == 200
+E   assert 500 == 200
+E    +  where 500 = &lt;Response [500]&gt;.status_code</failure></testcase><testcase classname="backend.tests.test_noteb.TestStreak" name="test_streak_zero_when_no_attempts" time="0.388" /><testcase classname="backend.tests.test_noteb.TestStreak" name="test_streak_active_after_one_attempt_today" time="13.638"><failure message="requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)">/root/.venv/lib/python3.11/site-packages/requests/models.py:1116: in json
+    return complexjson.loads(self.text, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/__init__.py:346: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:337: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:355: in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+E   json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+During handling of the above exception, another exception occurred:
+backend/tests/test_noteb.py:287: in test_streak_active_after_one_attempt_today
+    st = s.get(f"{API}/stats", timeout=30).json()["streak"]
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/requests/models.py:1120: in json
+    raise RequestsJSONDecodeError(e.msg, e.doc, e.pos)
+E   requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)</failure></testcase><testcase classname="backend.tests.test_noteb.TestStreak" name="test_streak_user_isolation" time="0.136"><failure message="requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)">/root/.venv/lib/python3.11/site-packages/requests/models.py:1116: in json
+    return complexjson.loads(self.text, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/__init__.py:346: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:337: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:355: in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+E   json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+During handling of the above exception, another exception occurred:
+backend/tests/test_noteb.py:313: in test_streak_user_isolation
+    a = user_a["session"].get(f"{API}/stats", timeout=30).json()["streak"]
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/requests/models.py:1120: in json
+    raise RequestsJSONDecodeError(e.msg, e.doc, e.pos)
+E   requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)</failure></testcase></testsuite></testsuites>

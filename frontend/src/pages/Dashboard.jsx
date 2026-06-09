@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Upload, FileText, Loader2, FolderPlus, Folder, X, LogOut, User, BarChart3 } from 'lucide-react';
+import { Upload, FileText, Loader2, FolderPlus, Folder, X, LogOut, User, BarChart3, Flame } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -45,11 +45,22 @@ const Dashboard = () => {
   const [uploadCategoryId, setUploadCategoryId] = useState('none');
   const [draggedFileId, setDraggedFileId] = useState(null);
   const [dragOverCategory, setDragOverCategory] = useState(null);
+  const [streak, setStreak] = useState(null);
 
   useEffect(() => {
     fetchFiles();
     fetchCategories();
+    fetchStreak();
   }, []);
+
+  const fetchStreak = async () => {
+    try {
+      const response = await axios.get(`${API}/stats`);
+      setStreak(response.data.streak);
+    } catch (error) {
+      // ignore
+    }
+  };
 
   const fetchFiles = async () => {
     try {
@@ -211,6 +222,20 @@ const Dashboard = () => {
             </p>
           </div>
           <div className="flex items-center gap-3">
+            {streak && streak.current_streak > 0 && (
+              <button
+                data-testid="header-streak-badge"
+                onClick={() => navigate('/stats')}
+                className={`flex items-center gap-2 px-3 py-2 rounded-md transition-all ${
+                  streak.status === 'active'
+                    ? 'bg-gradient-to-r from-[#F97316] to-[#EF4444] text-white hover:scale-105'
+                    : 'bg-[#FFCC00] text-[#09090B] hover:scale-105'
+                }`}
+              >
+                <Flame className="w-4 h-4" strokeWidth={2.5} />
+                <span className="font-bold text-sm">{streak.current_streak} Gün</span>
+              </button>
+            )}
             <Button
               data-testid="stats-button"
               variant="outline"

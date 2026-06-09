@@ -11,7 +11,7 @@ import logging
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import List, Optional
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date
 import fitz
 from pptx import Presentation
 import io
@@ -773,9 +773,9 @@ async def get_stats(current_user: dict = Depends(get_current_user)):
     # Activity by date (last 30 days)
     activities_by_date = {}
     for a in attempts:
-        date = a.get("completed_at", "")[:10]
-        if date:
-            activities_by_date[date] = activities_by_date.get(date, 0) + 1
+        d_str = a.get("completed_at", "")[:10]
+        if d_str:
+            activities_by_date[d_str] = activities_by_date.get(d_str, 0) + 1
     activity_data = [{"date": d, "count": c} for d, c in sorted(activities_by_date.items())][-30:]
     
     # Most active file
@@ -784,6 +784,59 @@ async def get_stats(current_user: dict = Depends(get_current_user)):
         fname = a.get("file_name", "Bilinmeyen")
         file_attempt_count[fname] = file_attempt_count.get(fname, 0) + 1
     top_files = sorted(file_attempt_count.items(), key=lambda x: x[1], reverse=True)[:5]
+    
+    # ===== STREAK CALCULATION =====
+    dates_with_activity = set()
+    for a in attempts:
+        if a.get("completed_at"):
+            dates_with_activity.add(a["completed_at"][:10])
+    
+    today = datetime.now(timezone.utc).date()
+    yesterday = today - timedelta(days=1)
+    today_str = today.isoformat()
+    yesterday_str = yesterday.isoformat()
+    
+    # Current streak
+    current_streak = 0
+    streak_status = "broken"  # active | at_risk | broken
+    last_activity_date = max(dates_with_activity) if dates_with_activity else None
+    
+    check_date = None
+    if today_str in dates_with_activity:
+        streak_status = "active"
+        check_date = today
+    elif yesterday_str in dates_with_activity:
+        streak_status = "at_risk"
+        check_date = yesterday
+    
+    if check_date:
+        while check_date.isoformat() in dates_with_activity:
+            current_streak += 1
+            check_date -= timedelta(days=1)
+    
+    # Longest streak: scan all dates
+    longest_streak = 0
+    if dates_with_activity:
+        sorted_dates = sorted(date.fromisoformat(d) for d in dates_with_activity)
+        cur = 1
+        longest_streak = 1
+        for i in range(1, len(sorted_dates)):
+            if (sorted_dates[i] - sorted_dates[i-1]).days == 1:
+                cur += 1
+                longest_streak = max(longest_streak, cur)
+            else:
+                cur = 1
+    
+    # Total study days (unique days with activity)
+    total_study_days = len(dates_with_activity)
+    
+    streak_data = {
+        "current_streak": current_streak,
+        "longest_streak": longest_streak,
+        "status": streak_status,
+        "last_activity_date": last_activity_date,
+        "total_study_days": total_study_days
+    }
     
     return {
         "overview": {
@@ -801,6 +854,7 @@ async def get_stats(current_user: dict = Depends(get_current_user)):
             "best_score": best_score,
             "worst_score": worst_score
         },
+        "streak": streak_data,
         "files_per_category": files_per_category + (
             [{"category_id": None, "name": "Kategorisiz", "color": "#94A3B8", "file_count": uncategorized_count}]
             if uncategorized_count > 0 else []
